@@ -27,7 +27,7 @@ public class CameraSlotView extends FrameLayout implements CameraPipeline.Listen
     private CameraPipeline pipeline;
     private SurfaceTexture surface;
     private SurfaceTexture attached;
-    // Handed back by unbindPipeline() but possibly still in the camera session.
+    // Handed back by unbindPipeline() but possibly still being drawn into.
     private SurfaceTexture detaching;
     private boolean releaseAfterDetach;
 
@@ -83,8 +83,7 @@ public class CameraSlotView extends FrameLayout implements CameraPipeline.Listen
             @Override
             public boolean onSurfaceTextureDestroyed(SurfaceTexture st) {
                 surface = null;
-                // Returning false keeps st alive until the pipeline has rebuilt its session
-                // without it, so a recording camera never draws into a dead surface.
+                // Returning false keeps st alive until the pipeline has stopped drawing into it.
                 if (attached == st && pipeline != null) {
                     attached = null;
                     pipeline.detachPreview(st, st::release);

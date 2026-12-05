@@ -10,16 +10,13 @@ import android.os.Handler;
 import android.os.SystemClock;
 import android.util.Log;
 import android.util.Size;
-import android.view.Surface;
 
-import java.util.ArrayList;
 import java.util.Collections;
-import java.util.List;
 
 /**
  * One role's camera, owned by the service. The camera stays open while a preview is
- * attached or recording is on, and its session is rebuilt whenever that set changes.
- * All state lives on the camera thread.
+ * attached or recording is on. It streams into a FrameTee, so previews and the recorder
+ * come and go without touching the capture session. All state lives on the camera thread.
  */
 final class CameraPipeline {
     private static final String TAG = "WK2Dashcam";
@@ -39,7 +36,6 @@ final class CameraPipeline {
 
     private String cameraId;
     private SurfaceTexture previewTex;
-    private Surface previewSurface;
     private boolean recordWanted;
     private DvrSettings settings;
     private ClipStore store;
@@ -47,17 +43,11 @@ final class CameraPipeline {
     private CameraDevice device;
     private boolean opening;
     private Size size;
-    private CameraCaptureSession session;
-    private int sessionGen;
-    private boolean configuring;
-    private List<Surface> activeOutputs = Collections.emptyList();
+    private FrameTee tee;
+    private SurfaceTexture teePreview;
     private SegmentRecorder recorder;
-    // Set when the HAL refuses preview + record streams together; recording wins.
-    private boolean previewRejected;
     private long reopenNotBefore;
     private long encoderNotBefore;
-    // Surfaces and recorders still referenced by the live session; freed once it is replaced.
-    private final List<Runnable> retired = new ArrayList<>();
 
     private Listener listener;
     private String status;
@@ -83,7 +73,6 @@ final class CameraPipeline {
             if (!same) {
                 closeDevice();
                 cameraId = id;
-                previewRejected = false;
                 reopenNotBefore = 0;
             }
             reconcile();
@@ -92,22 +81,21 @@ final class CameraPipeline {
 
     void attachPreview(SurfaceTexture tex) {
         cam.post(() -> {
-            if (previewTex != tex) {
-                retirePreviewSurface();
-                previewTex = tex;
-            }
+            previewTex = tex;
             reconcile();
         });
     }
 
-    /** after runs once the camera has stopped drawing into tex, so it is safe to release. */
+    /** after runs once nothing draws into tex any more, so it is safe to release. */
     void detachPreview(SurfaceTexture tex, Runnable after) {
         cam.post(() -> {
-            if (previewTex == tex) {
-                retirePreviewSurface();
-                previewTex = null;
+            if (previewTex == tex) previewTex = null;
+            if (tee != null && teePreview == tex) {
+                teePreview = null;
+                tee.clearPreview(tex, after);
+            } else if (after != null) {
+                after.run();
             }
-            if (after != null) retired.add(after);
             reconcile();
         });
     }
@@ -133,7 +121,6 @@ final class CameraPipeline {
         cam.removeCallbacks(reconcileTask);
         cameraId = null;
         recordWanted = false;
-        retirePreviewSurface();
         previewTex = null;
         listener = null;
         closeDevice();
@@ -152,7 +139,6 @@ final class CameraPipeline {
         }
 
         if (device == null) {
-            flushRetired();
             if (opening) return;
             if (now < reopenNotBefore) {
                 cam.postDelayed(reconcileTask, reopenNotBefore - now);
@@ -164,26 +150,15 @@ final class CameraPipeline {
 
         if (canRecord && recorder == null) startRecorder();
         if (!recordWanted && recorder != null) retireRecorder();
-
-        List<Surface> desired = new ArrayList<>();
-        if (previewTex != null && !(previewRejected && recorder != null)) {
-            if (previewSurface == null) {
-                previewTex.setDefaultBufferSize(size.getWidth(), size.getHeight());
-                previewSurface = new Surface(previewTex);
-            }
-            desired.add(previewSurface);
-        }
-        if (recorder != null) desired.add(recorder.getInputSurface());
-
-        if (desired.isEmpty()) {
+        if (previewTex == null && recorder == null) {
             closeDevice();
             return;
         }
-        if (desired.equals(activeOutputs)) {
-            if (!configuring) flushRetired();
-            return;
+        if (previewTex != null && teePreview != previewTex) {
+            teePreview = previewTex;
+            tee.setPreview(previewTex);
         }
-        configure(desired);
+        publish(status);
     }
 
     private void open() {
@@ -204,9 +179,20 @@ final class CameraPipeline {
                     opening = false;
                     if (!targetId.equals(cameraId)) {
                         camera.close();
-                    } else {
-                        Log.i(TAG, role.label + " onOpened CAM " + targetId);
-                        device = camera;
+                        reconcile();
+                        return;
+                    }
+                    Log.i(TAG, role.label + " onOpened CAM " + targetId);
+                    device = camera;
+                    try {
+                        tee = new FrameTee(role.label, size);
+                        startSession(camera);
+                    } catch (Throwable t) {
+                        Log.e(TAG, role.label + " stream setup failed", t);
+                        closeDevice();
+                        reopenNotBefore = SystemClock.uptimeMillis() + REOPEN_BACKOFF_MS;
+                        publish("Stream setup failed: " + t.getMessage());
+                        return;
                     }
                     reconcile();
                 }
@@ -246,25 +232,17 @@ final class CameraPipeline {
         publish(why);
     }
 
-    private void configure(List<Surface> desired) {
-        final int gen = ++sessionGen;
-        final boolean both = desired.size() > 1;
-        configuring = true;
-        activeOutputs = desired;
-        session = null;
-        try {
-            device.createCaptureSession(desired, new CameraCaptureSession.StateCallback() {
+    private void startSession(CameraDevice camera) throws Exception {
+        final CaptureRequest.Builder request = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
+        request.addTarget(tee.getCameraSurface());
+        camera.createCaptureSession(Collections.singletonList(tee.getCameraSurface()),
+            new CameraCaptureSession.StateCallback() {
                 @Override
                 public void onConfigured(CameraCaptureSession s) {
-                    if (gen != sessionGen || device == null) return;
-                    configuring = false;
-                    session = s;
-                    flushRetired();
+                    if (device != camera) return;
                     try {
-                        s.setRepeatingRequest(buildRequest(desired), null, cam);
-                        boolean previewLive = previewSurface != null && desired.contains(previewSurface);
-                        publish(previewTex != null && !previewLive
-                            ? "RECORDING\nNo live view: camera can't run two streams" : null);
+                        s.setRepeatingRequest(request.build(), null, cam);
+                        publish(null);
                     } catch (Throwable t) {
                         Log.e(TAG, role.label + " setRepeatingRequest failed", t);
                         publish("Stream error: " + t.getMessage());
@@ -273,43 +251,19 @@ final class CameraPipeline {
 
                 @Override
                 public void onConfigureFailed(CameraCaptureSession s) {
-                    if (gen != sessionGen) return;
-                    Log.e(TAG, role.label + " onConfigureFailed CAM " + cameraId + " outputs=" + desired.size());
-                    configuring = false;
-                    activeOutputs = Collections.emptyList();
-                    flushRetired();
-                    if (both && !previewRejected) {
-                        previewRejected = true;
-                        reconcile();
-                    } else {
-                        publish("CAM " + cameraId + " configure failed");
-                    }
+                    if (device != camera) return;
+                    Log.e(TAG, role.label + " onConfigureFailed CAM " + cameraId);
+                    publish("CAM " + cameraId + " configure failed");
                 }
             }, cam);
-        } catch (Throwable t) {
-            Log.e(TAG, role.label + " createCaptureSession failed", t);
-            configuring = false;
-            activeOutputs = Collections.emptyList();
-            publish("Session error: " + t.getMessage());
-        }
-    }
-
-    private CaptureRequest buildRequest(List<Surface> targets) throws Exception {
-        CaptureRequest.Builder b;
-        try {
-            b = device.createCaptureRequest(recorder != null
-                ? CameraDevice.TEMPLATE_RECORD : CameraDevice.TEMPLATE_PREVIEW);
-        } catch (IllegalArgumentException e) {
-            b = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
-        }
-        for (Surface s : targets) b.addTarget(s);
-        return b.build();
     }
 
     private void startRecorder() {
         try {
-            recorder = new SegmentRecorder(role, size, settings, store, enc,
-                r -> cam.post(() -> onRecorderFailed(r)));
+            final SegmentRecorder r = new SegmentRecorder(role, size, settings, store, enc,
+                failed -> cam.post(() -> onRecorderFailed(failed)));
+            recorder = r;
+            tee.setEncoder(r.getInputSurface(), () -> cam.post(() -> onRecorderFailed(r)));
         } catch (Throwable t) {
             Log.e(TAG, role.label + " encoder start failed", t);
             encoderNotBefore = SystemClock.uptimeMillis() + ENCODER_BACKOFF_MS;
@@ -324,26 +278,16 @@ final class CameraPipeline {
         reconcile();
     }
 
+    /** The recorder is stopped only after the tee has stopped drawing into its surface. */
     private void retireRecorder() {
         if (recorder == null) return;
         final SegmentRecorder r = recorder;
         recorder = null;
-        retired.add(r::stop);
-    }
-
-    private void retirePreviewSurface() {
-        if (previewSurface == null) return;
-        final Surface s = previewSurface;
-        previewSurface = null;
-        retired.add(s::release);
+        tee.clearEncoder(r::stop);
     }
 
     /** Also ends the current segment, so a clip is never left open across an outage. */
     private void closeDevice() {
-        sessionGen++;
-        configuring = false;
-        session = null;
-        activeOutputs = Collections.emptyList();
         if (device != null) {
             try {
                 device.close();
@@ -352,20 +296,11 @@ final class CameraPipeline {
             device = null;
         }
         retireRecorder();
-        flushRetired();
-    }
-
-    private void flushRetired() {
-        if (retired.isEmpty()) return;
-        List<Runnable> batch = new ArrayList<>(retired);
-        retired.clear();
-        for (Runnable r : batch) {
-            try {
-                r.run();
-            } catch (Throwable t) {
-                Log.w(TAG, role.label + " cleanup failed", t);
-            }
+        if (tee != null) {
+            tee.release();
+            tee = null;
         }
+        teePreview = null;
     }
 
     private void publish(String newStatus) {
