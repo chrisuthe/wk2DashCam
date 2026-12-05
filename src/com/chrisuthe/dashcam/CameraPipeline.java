@@ -1,6 +1,7 @@
 package com.chrisuthe.dashcam;
 
 import android.graphics.SurfaceTexture;
+import android.hardware.camera2.CameraAccessException;
 import android.hardware.camera2.CameraCaptureSession;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraDevice;
@@ -11,10 +12,14 @@ import android.os.SystemClock;
 import android.util.Log;
 import android.util.Size;
 
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
 
 /**
- * One role's camera, owned by the service. The camera stays open while a preview is
+ * One role's camera, owned by the service. The camera stays open while any preview is
  * attached or recording is on. It streams into a FrameTee, so previews and the recorder
  * come and go without touching the capture session. All state lives on the camera thread.
  */
@@ -35,7 +40,9 @@ final class CameraPipeline {
     private final Runnable reconcileTask = this::reconcile;
 
     private String cameraId;
-    private SurfaceTexture previewTex;
+    // The activity and the reverse overlay can each show the same camera at once.
+    private final Set<SurfaceTexture> previews = new LinkedHashSet<>();
+    private final Set<SurfaceTexture> teePreviews = new LinkedHashSet<>();
     private boolean recordWanted;
     private DvrSettings settings;
     private ClipStore store;
@@ -44,12 +51,11 @@ final class CameraPipeline {
     private boolean opening;
     private Size size;
     private FrameTee tee;
-    private SurfaceTexture teePreview;
     private SegmentRecorder recorder;
     private long reopenNotBefore;
     private long encoderNotBefore;
 
-    private Listener listener;
+    private final List<Listener> listeners = new ArrayList<>();
     private String status;
 
     CameraPipeline(CameraInfoModel.Role role, CameraManager cameraManager, Handler cam, Handler enc) {
@@ -59,11 +65,15 @@ final class CameraPipeline {
         this.enc = enc;
     }
 
-    void setListener(Listener l) {
+    void addListener(Listener l) {
         cam.post(() -> {
-            listener = l;
+            if (!listeners.contains(l)) listeners.add(l);
             publish(status);
         });
+    }
+
+    void removeListener(Listener l) {
+        cam.post(() -> listeners.remove(l));
     }
 
     /** Re-applying the same id retries a camera that failed to open. */
@@ -81,7 +91,7 @@ final class CameraPipeline {
 
     void attachPreview(SurfaceTexture tex) {
         cam.post(() -> {
-            previewTex = tex;
+            previews.add(tex);
             reconcile();
         });
     }
@@ -89,10 +99,9 @@ final class CameraPipeline {
     /** after runs once nothing draws into tex any more, so it is safe to release. */
     void detachPreview(SurfaceTexture tex, Runnable after) {
         cam.post(() -> {
-            if (previewTex == tex) previewTex = null;
-            if (tee != null && teePreview == tex) {
-                teePreview = null;
-                tee.clearPreview(tex, after);
+            previews.remove(tex);
+            if (tee != null && teePreviews.remove(tex)) {
+                tee.removePreview(tex, after);
             } else if (after != null) {
                 after.run();
             }
@@ -121,8 +130,8 @@ final class CameraPipeline {
         cam.removeCallbacks(reconcileTask);
         cameraId = null;
         recordWanted = false;
-        previewTex = null;
-        listener = null;
+        previews.clear();
+        listeners.clear();
         closeDevice();
     }
 
@@ -132,7 +141,7 @@ final class CameraPipeline {
         boolean canRecord = recordWanted && now >= encoderNotBefore;
         if (recordWanted && !canRecord) cam.postDelayed(reconcileTask, encoderNotBefore - now);
 
-        if (cameraId == null || (previewTex == null && !canRecord)) {
+        if (cameraId == null || (previews.isEmpty() && !canRecord)) {
             closeDevice();
             if (cameraId == null) publish("UNASSIGNED\nTap " + role.label + " badge to assign");
             return;
@@ -150,13 +159,12 @@ final class CameraPipeline {
 
         if (canRecord && recorder == null) startRecorder();
         if (!recordWanted && recorder != null) retireRecorder();
-        if (previewTex == null && recorder == null) {
+        if (previews.isEmpty() && recorder == null) {
             closeDevice();
             return;
         }
-        if (previewTex != null && teePreview != previewTex) {
-            teePreview = previewTex;
-            tee.setPreview(previewTex);
+        for (SurfaceTexture tex : previews) {
+            if (teePreviews.add(tex)) tee.addPreview(tex);
         }
         publish(status);
     }
@@ -185,7 +193,11 @@ final class CameraPipeline {
                     Log.i(TAG, role.label + " onOpened CAM " + targetId);
                     device = camera;
                     try {
-                        tee = new FrameTee(role.label, size);
+                        tee = new FrameTee(role.label, size, () -> cam.post(() -> {
+                            if (device != camera) return;
+                            Log.i(TAG, role.label + " first frame from CAM " + targetId);
+                            publish(null);
+                        }));
                         startSession(camera);
                     } catch (Throwable t) {
                         Log.e(TAG, role.label + " stream setup failed", t);
@@ -211,6 +223,12 @@ final class CameraPipeline {
             opening = false;
             Log.e(TAG, role.label + " SecurityException opening CAM " + targetId, se);
             publish("No CAMERA permission");
+        } catch (CameraAccessException e) {
+            // Routine while another app (e.g. stock reverse) holds the camera.
+            opening = false;
+            Log.w(TAG, role.label + " could not open CAM " + targetId + ": " + e.getMessage());
+            publish("CAM " + targetId + (e.getReason() == CameraAccessException.CAMERA_IN_USE
+                ? " in use by another app" : " unavailable: " + e.getMessage()));
         } catch (Throwable t) {
             opening = false;
             Log.e(TAG, role.label + " failed opening CAM " + targetId, t);
@@ -242,7 +260,8 @@ final class CameraPipeline {
                     if (device != camera) return;
                     try {
                         s.setRepeatingRequest(request.build(), null, cam);
-                        publish(null);
+                        // An unpowered analog input opens fine but never delivers a frame.
+                        publish("CAM " + cameraId + " open\nWaiting for video signal...");
                     } catch (Throwable t) {
                         Log.e(TAG, role.label + " setRepeatingRequest failed", t);
                         publish("Stream error: " + t.getMessage());
@@ -300,18 +319,18 @@ final class CameraPipeline {
             tee.release();
             tee = null;
         }
-        teePreview = null;
+        teePreviews.clear();
     }
 
     private void publish(String newStatus) {
         status = newStatus;
-        if (listener == null) return;
+        if (listeners.isEmpty()) return;
         String detail = "NONE";
         if (cameraId != null) {
             detail = "CAM " + cameraId;
             if (device != null && size != null) detail += " · " + size.getWidth() + "x" + size.getHeight();
         }
-        listener.onPipelineState(status, detail, recorder != null);
+        for (Listener l : listeners) l.onPipelineState(status, detail, recorder != null);
     }
 
     private static String errorName(int code) {

@@ -29,6 +29,14 @@
             android:foregroundServiceType="camera" />
 
         <receiver
+            android:name=".ReverseReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.chrisuthe.dashcam.REVERSE" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
             android:name=".BootReceiver"
             android:exported="true">
             <intent-filter>

@@ -18,11 +18,14 @@ import android.view.Surface;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Copies each camera frame to the encoder and, when attached, a preview. The camera only
+ * Copies each camera frame to the encoder and to any attached previews. The camera only
  * ever sees one output surface, so adding or removing a consumer never touches its session.
  */
 final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
@@ -55,6 +58,7 @@ final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
     };
 
     private final String name;
+    private final Runnable onFirstFrame;
     private final HandlerThread thread;
     private final Handler gl;
     private final FloatBuffer quad;
@@ -66,8 +70,7 @@ final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
     private EGLConfig config;
     private EGLSurface idleSurface = EGL14.EGL_NO_SURFACE;
     private EGLSurface encoderEgl = EGL14.EGL_NO_SURFACE;
-    private EGLSurface previewEgl = EGL14.EGL_NO_SURFACE;
-    private SurfaceTexture previewTex;
+    private final Map<SurfaceTexture, EGLSurface> previews = new LinkedHashMap<>();
     private Runnable onEncoderLost;
     private int program;
     private int aPos;
@@ -76,11 +79,14 @@ final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
     private int texId;
     private SurfaceTexture cameraTex;
     private boolean released;
+    private boolean sawFrame;
 
     private volatile Surface cameraSurface;
 
-    FrameTee(String name, Size size) {
+    /** onFirstFrame fires on the GL thread when the camera delivers its first frame. */
+    FrameTee(String name, Size size, Runnable onFirstFrame) {
         this.name = name;
+        this.onFirstFrame = onFirstFrame;
         quad = ByteBuffer.allocateDirect(QUAD.length * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
         quad.put(QUAD).position(0);
         thread = new HandlerThread("WK2DashcamGl-" + name);
@@ -138,23 +144,23 @@ final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
         }
     }
 
-    void setPreview(SurfaceTexture tex) {
+    void addPreview(SurfaceTexture tex) {
         gl.post(() -> {
-            if (released || previewTex == tex) return;
-            destroyPreview();
-            previewEgl = createWindowSurface(tex);
-            if (previewEgl == EGL14.EGL_NO_SURFACE) return;
-            previewTex = tex;
+            if (released || previews.containsKey(tex)) return;
+            EGLSurface s = createWindowSurface(tex);
+            if (s == EGL14.EGL_NO_SURFACE) return;
+            previews.put(tex, s);
             // Interval 0 makes swaps non-blocking, so a stalled view can't hold up the encoder.
-            EGL14.eglMakeCurrent(display, previewEgl, previewEgl, context);
+            EGL14.eglMakeCurrent(display, s, s, context);
             EGL14.eglSwapInterval(display, 0);
         });
     }
 
     /** after runs once tex is no longer drawn into, so the caller may release it. */
-    void clearPreview(SurfaceTexture tex, Runnable after) {
+    void removePreview(SurfaceTexture tex, Runnable after) {
         if (!gl.post(() -> {
-            if (previewTex == tex) destroyPreview();
+            EGLSurface s = previews.remove(tex);
+            if (s != null) destroySurface(s);
             if (after != null) after.run();
         })) {
             if (after != null) after.run();
@@ -178,6 +184,10 @@ final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
             if (EGL14.eglGetCurrentSurface(EGL14.EGL_DRAW) == EGL14.EGL_NO_SURFACE) makeIdleCurrent();
             cameraTex.updateTexImage();
             cameraTex.getTransformMatrix(texMatrix);
+            if (!sawFrame) {
+                sawFrame = true;
+                onFirstFrame.run();
+            }
             if (encoderEgl != EGL14.EGL_NO_SURFACE) {
                 draw(encoderEgl);
                 // Carry the sensor timestamp through so segment timing follows the camera clock.
@@ -189,11 +199,13 @@ final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
                     if (lost != null) lost.run();
                 }
             }
-            if (previewEgl != EGL14.EGL_NO_SURFACE) {
-                draw(previewEgl);
-                if (!EGL14.eglSwapBuffers(display, previewEgl)) {
+            for (Iterator<EGLSurface> it = previews.values().iterator(); it.hasNext(); ) {
+                EGLSurface s = it.next();
+                draw(s);
+                if (!EGL14.eglSwapBuffers(display, s)) {
                     Log.w(TAG, name + " preview surface lost, EGL error 0x" + Integer.toHexString(EGL14.eglGetError()));
-                    destroyPreview();
+                    it.remove();
+                    destroySurface(s);
                 }
             }
         } catch (RuntimeException e) {
@@ -294,12 +306,9 @@ final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
         encoderEgl = EGL14.EGL_NO_SURFACE;
     }
 
-    private void destroyPreview() {
-        previewTex = null;
-        if (previewEgl == EGL14.EGL_NO_SURFACE) return;
+    private void destroySurface(EGLSurface s) {
         makeIdleCurrent();
-        EGL14.eglDestroySurface(display, previewEgl);
-        previewEgl = EGL14.EGL_NO_SURFACE;
+        EGL14.eglDestroySurface(display, s);
     }
 
     private void makeIdleCurrent() {
@@ -313,7 +322,8 @@ final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
         if (cameraTex != null) cameraTex.setOnFrameAvailableListener(null);
         if (context != EGL14.EGL_NO_CONTEXT) {
             destroyEncoder();
-            destroyPreview();
+            for (EGLSurface s : previews.values()) destroySurface(s);
+            previews.clear();
             if (program != 0) GLES20.glDeleteProgram(program);
             if (texId != 0) GLES20.glDeleteTextures(1, new int[]{texId}, 0);
         }

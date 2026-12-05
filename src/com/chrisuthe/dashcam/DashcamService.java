@@ -17,6 +17,7 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.Looper;
+import android.provider.Settings;
 import android.util.Log;
 
 import java.util.EnumMap;
@@ -29,6 +30,8 @@ public class DashcamService extends Service {
     static final String ACTION_START = "com.chrisuthe.dashcam.START_RECORDING";
     static final String ACTION_STOP = "com.chrisuthe.dashcam.STOP_RECORDING";
     static final String ACTION_LOCK = "com.chrisuthe.dashcam.LOCK_CLIP";
+    static final String ACTION_REVERSE_ON = "com.chrisuthe.dashcam.REVERSE_ON";
+    static final String ACTION_REVERSE_OFF = "com.chrisuthe.dashcam.REVERSE_OFF";
     private static final String CHANNEL = "dvr";
     private static final int NOTIFICATION_ID = 1;
     private static final String PREF_RECORDING = "dvr_recording_wanted";
@@ -47,6 +50,11 @@ public class DashcamService extends Service {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Map<CameraInfoModel.Role, CameraPipeline> pipelines = new EnumMap<>(CameraInfoModel.Role.class);
     private final Runnable refreshTask = this::refreshAssignments;
+    private final Runnable hideOverlayTask = this::hideOverlay;
+    // A service started from the background gets no camera access. Android re-checks on each
+    // startForeground(), and a visible overlay window counts as foreground, so ask again
+    // once the overlay is on screen and then retry the cameras.
+    private final Runnable regrantTask = this::regrantCameraAccess;
 
     private CameraManager cameraManager;
     private HandlerThread camThread;
@@ -55,6 +63,7 @@ public class DashcamService extends Service {
     private boolean bound;
     private boolean recording;
     private StateListener stateListener;
+    private ReverseOverlay overlay;
 
     private final CameraManager.AvailabilityCallback availCb = new CameraManager.AvailabilityCallback() {
         @Override
@@ -78,6 +87,7 @@ public class DashcamService extends Service {
         for (CameraInfoModel.Role role : CameraInfoModel.Role.values()) {
             pipelines.put(role, new CameraPipeline(role, cameraManager, cam, enc));
         }
+        overlay = new ReverseOverlay(this);
         cameraManager.registerAvailabilityCallback(availCb, cam);
         refreshAssignments();
     }
@@ -94,9 +104,19 @@ public class DashcamService extends Service {
                     goForeground();
                 } catch (RuntimeException ignored) {
                 }
-                stopForeground(STOP_FOREGROUND_REMOVE);
-                if (!bound) stopSelf();
+                updateForeground();
             }
+        } else if (ACTION_REVERSE_ON.equals(action)) {
+            if (!setReverse(true)) {
+                try {
+                    goForeground();
+                } catch (RuntimeException ignored) {
+                }
+                updateForeground();
+            }
+        } else if (ACTION_REVERSE_OFF.equals(action)) {
+            setReverse(false);
+            if (!overlay.isShown()) updateForeground();
         } else if (ACTION_STOP.equals(action)) {
             stopRecording();
         } else if (ACTION_LOCK.equals(action)) {
@@ -120,7 +140,7 @@ public class DashcamService extends Service {
     public boolean onUnbind(Intent intent) {
         bound = false;
         stateListener = null;
-        if (!recording) stopSelf();
+        if (!recording && !overlay.isShown()) stopSelf();
         return true;
     }
 
@@ -128,6 +148,9 @@ public class DashcamService extends Service {
     public void onDestroy() {
         super.onDestroy();
         main.removeCallbacks(refreshTask);
+        main.removeCallbacks(hideOverlayTask);
+        main.removeCallbacks(regrantTask);
+        overlay.hide();
         cameraManager.unregisterAvailabilityCallback(availCb);
         final HandlerThread ct = camThread;
         final HandlerThread et = encThread;
@@ -178,6 +201,7 @@ public class DashcamService extends Service {
         recording = true;
         DvrSettings.prefs(this).edit().putBoolean(PREF_RECORDING, true).apply();
         for (CameraPipeline p : pipelines.values()) p.setRecording(true, settings, store);
+        updateForeground();
         notifyState();
         return true;
     }
@@ -187,8 +211,63 @@ public class DashcamService extends Service {
         recording = false;
         DvrSettings.prefs(this).edit().putBoolean(PREF_RECORDING, false).apply();
         for (CameraPipeline p : pipelines.values()) p.setRecording(false, null, null);
-        stopForeground(STOP_FOREGROUND_REMOVE);
         notifyState();
+        updateForeground();
+    }
+
+    /** Reverse gear changed. Returns false if the overlay was not shown. */
+    boolean setReverse(boolean on) {
+        main.removeCallbacks(hideOverlayTask);
+        DvrSettings s = DvrSettings.load(this);
+        if (!on) {
+            // Keep the view up briefly so a quick shuffle between R and D doesn't flicker it.
+            if (overlay.isShown()) main.postDelayed(hideOverlayTask, s.reverseHoldSeconds * 1000L);
+            return true;
+        }
+        return s.reverseOverlay && showOverlay(s.reverseLayout);
+    }
+
+    boolean showOverlay(int layout) {
+        if (!Settings.canDrawOverlays(this)) {
+            Log.w(TAG, "Overlay not shown: draw-over-apps permission missing");
+            return false;
+        }
+        try {
+            goForeground();
+            overlay.show(layout);
+            main.removeCallbacks(regrantTask);
+            main.postDelayed(regrantTask, 400);
+            return true;
+        } catch (RuntimeException e) {
+            Log.e(TAG, "Overlay failed", e);
+            updateForeground();
+            return false;
+        }
+    }
+
+    private void regrantCameraAccess() {
+        if (!overlay.isShown()) return;
+        updateForeground();
+        refreshAssignments();
+    }
+
+    void hideOverlay() {
+        main.removeCallbacks(hideOverlayTask);
+        overlay.hide();
+        updateForeground();
+    }
+
+    /** Foreground while recording or showing the overlay; otherwise step down and stop if unused. */
+    private void updateForeground() {
+        if (recording || overlay.isShown()) {
+            try {
+                goForeground();
+            } catch (RuntimeException e) {
+                Log.w(TAG, "Foreground refresh failed", e);
+            }
+            return;
+        }
+        stopForeground(STOP_FOREGROUND_REMOVE);
         if (!bound) stopSelf();
     }
 
@@ -201,12 +280,17 @@ public class DashcamService extends Service {
     }
 
     private void goForeground() {
+        // Started as well as foreground, so unbinding the activity can't destroy the service.
+        try {
+            startService(new Intent(this, DashcamService.class));
+        } catch (RuntimeException ignored) {
+        }
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.createNotificationChannel(
             new NotificationChannel(CHANNEL, "DVR recording", NotificationManager.IMPORTANCE_LOW));
         Notification n = new Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.presence_video_busy)
-            .setContentTitle("WK2 Dashcam recording")
+            .setContentTitle(recording ? "WK2 Dashcam recording" : "WK2 Dashcam live view")
             .setOngoing(true)
             .setContentIntent(PendingIntent.getActivity(this, 0,
                 new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE))

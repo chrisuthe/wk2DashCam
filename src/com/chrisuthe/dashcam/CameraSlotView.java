@@ -121,7 +121,7 @@ public class CameraSlotView extends FrameLayout implements CameraPipeline.Listen
 
     void bindPipeline(CameraPipeline p) {
         pipeline = p;
-        p.setListener(this);
+        p.addListener(this);
         syncAttach();
     }
 
@@ -138,7 +138,7 @@ public class CameraSlotView extends FrameLayout implements CameraPipeline.Listen
                 if (releaseAfterDetach) st.release();
             }));
         }
-        pipeline.setListener(null);
+        pipeline.removeListener(this);
         pipeline = null;
         streaming = false;
     }
