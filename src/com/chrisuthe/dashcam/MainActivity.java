@@ -3,14 +3,17 @@ package com.chrisuthe.dashcam;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ComponentName;
 import android.content.Context;
+import android.content.Intent;
+import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.hardware.camera2.CameraManager;
+import android.os.Build;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.HandlerThread;
+import android.os.IBinder;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
@@ -18,6 +21,7 @@ import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -29,17 +33,36 @@ public class MainActivity extends Activity implements CameraSlotView.SlotListene
     private static final int REQ_CAMERA = 1001;
 
     private CameraManager cameraManager;
-    private HandlerThread camThread;
-    private Handler bgHandler;
+    private DashcamService service;
+    private boolean bindRequested;
 
     private TextView infoBanner;
+    private TextView dvrStatus;
+    private Button btnRec;
     private LinearLayout gridContainer;
     private final Map<CameraInfoModel.Role, CameraSlotView> slots = new EnumMap<>(CameraInfoModel.Role.class);
     private List<CameraInfoModel.CamEntry> availableCams = new ArrayList<>();
     private CameraInfoModel.Role expandedRole = null;
     private boolean quadMode = false; // false = 2-up (Front+Rear), true = 4-up (Front+Rear+Left+Right)
 
-    private final Runnable debouncedRefresh = () -> refreshInventory(false);
+    private final Runnable debouncedRefresh = this::refreshInventory;
+
+    private final ServiceConnection connection = new ServiceConnection() {
+        @Override
+        public void onServiceConnected(ComponentName name, IBinder binder) {
+            service = ((DashcamService.LocalBinder) binder).getService();
+            for (CameraSlotView slot : slots.values()) {
+                slot.bindPipeline(service.pipeline(slot.getRole()));
+            }
+            service.setStateListener(MainActivity.this::renderDvrState);
+            service.refreshAssignments();
+        }
+
+        @Override
+        public void onServiceDisconnected(ComponentName name) {
+            service = null;
+        }
+    };
 
     private final CameraManager.AvailabilityCallback availCb = new CameraManager.AvailabilityCallback() {
         @Override
@@ -61,9 +84,6 @@ public class MainActivity extends Activity implements CameraSlotView.SlotListene
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
         cameraManager = (CameraManager) getSystemService(Context.CAMERA_SERVICE);
-        camThread = new HandlerThread("WK2DashcamCam");
-        camThread.start();
-        bgHandler = new Handler(camThread.getLooper());
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -98,20 +118,56 @@ public class MainActivity extends Activity implements CameraSlotView.SlotListene
         root.addView(topBar, new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
+        LinearLayout dvrBar = new LinearLayout(this);
+        dvrBar.setOrientation(LinearLayout.HORIZONTAL);
+        dvrBar.setBackgroundColor(Color.parseColor("#11151A"));
+        dvrBar.setPadding(20, 10, 20, 10);
+        dvrBar.setGravity(Gravity.CENTER_VERTICAL);
+
+        dvrStatus = new TextView(this);
+        dvrStatus.setTextColor(Color.parseColor("#9AA3AE"));
+        dvrStatus.setTextSize(13);
+        dvrStatus.setTypeface(Typeface.MONOSPACE);
+        dvrBar.addView(dvrStatus, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        btnRec = makeBarButton("● REC");
+        btnRec.setOnClickListener(v -> toggleRecording());
+        dvrBar.addView(btnRec);
+
+        Button btnLock = makeBarButton("LOCK CLIP");
+        btnLock.setOnClickListener(v -> lockClip());
+        dvrBar.addView(btnLock);
+
+        Button btnDvr = makeBarButton("DVR SETUP");
+        btnDvr.setOnClickListener(v -> showDvrSettings());
+        dvrBar.addView(btnDvr);
+
+        root.addView(dvrBar, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        renderDvrState(false);
+
         gridContainer = new LinearLayout(this);
         gridContainer.setOrientation(LinearLayout.VERTICAL);
         root.addView(gridContainer, new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
         for (CameraInfoModel.Role role : CameraInfoModel.Role.values()) {
-            slots.put(role, new CameraSlotView(this, role, cameraManager, bgHandler, this));
+            slots.put(role, new CameraSlotView(this, role, this));
         }
 
         setContentView(root);
         rebuildGrid();
 
+        List<String> wanted = new ArrayList<>();
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA);
+            wanted.add(Manifest.permission.CAMERA);
+        }
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            wanted.add(Manifest.permission.POST_NOTIFICATIONS);
+        }
+        if (!wanted.isEmpty()) {
+            requestPermissions(wanted.toArray(new String[0]), REQ_CAMERA);
         }
     }
 
@@ -131,39 +187,43 @@ public class MainActivity extends Activity implements CameraSlotView.SlotListene
     }
 
     @Override
-    protected void onResume() {
-        super.onResume();
-        cameraManager.registerAvailabilityCallback(availCb, bgHandler);
-        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-            refreshInventory(true);
-        }
+    protected void onStart() {
+        super.onStart();
+        cameraManager.registerAvailabilityCallback(availCb, null);
+        // Started as well as bound, so the service outlives this activity while recording.
+        Intent intent = new Intent(this, DashcamService.class);
+        startService(intent);
+        bindRequested = bindService(intent, connection, Context.BIND_AUTO_CREATE);
+        refreshInventory();
     }
 
     @Override
-    protected void onPause() {
-        super.onPause();
+    protected void onStop() {
+        super.onStop();
         cameraManager.unregisterAvailabilityCallback(availCb);
+        gridContainer.removeCallbacks(debouncedRefresh);
         for (CameraSlotView slot : slots.values()) {
-            slot.closeCamera();
+            slot.unbindPipeline();
         }
-    }
-
-    @Override
-    protected void onDestroy() {
-        super.onDestroy();
-        if (camThread != null) {
-            camThread.quitSafely();
+        if (service != null) {
+            service.setStateListener(null);
+            service = null;
+        }
+        if (bindRequested) {
+            unbindService(connection);
+            bindRequested = false;
         }
     }
 
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
-        if (requestCode == REQ_CAMERA && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-            refreshInventory(true);
+        if (requestCode == REQ_CAMERA
+                && checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            refreshInventory();
         }
     }
 
-    private void refreshInventory(boolean openSlots) {
+    private void refreshInventory() {
         availableCams = CameraInfoModel.enumerate(cameraManager);
         int extCount = 0;
         for (CameraInfoModel.CamEntry c : availableCams) {
@@ -171,23 +231,10 @@ public class MainActivity extends Activity implements CameraSlotView.SlotListene
         }
         infoBanner.setText("WK2 DASHCAM · " + availableCams.size() + " CAMS (" + extCount + " USB)");
         Log.i(TAG, "Enumerated " + availableCams.size() + " cameras (" + extCount + " external/USB)");
-        if (openSlots) {
-            for (CameraInfoModel.Role role : CameraInfoModel.Role.values()) {
-                String assigned = CameraInfoModel.getAssignedCamera(this, role, availableCams);
-                CameraSlotView v = slots.get(role);
-                if (v != null && isSlotVisible(role)) {
-                    v.setCameraId(assigned);
-                }
-            }
-        }
+        if (service != null) service.refreshAssignments();
     }
 
-    private boolean isSlotVisible(CameraInfoModel.Role role) {
-        if (expandedRole != null) return role == expandedRole;
-        if (quadMode) return true;
-        return role == CameraInfoModel.Role.FRONT || role == CameraInfoModel.Role.REAR;
-    }
-
+    // Slots open and close their camera by entering and leaving the layout.
     private void rebuildGrid() {
         gridContainer.removeAllViews();
         for (CameraSlotView v : slots.values()) {
@@ -197,28 +244,18 @@ public class MainActivity extends Activity implements CameraSlotView.SlotListene
         }
 
         if (expandedRole != null) {
-            for (CameraInfoModel.Role r : CameraInfoModel.Role.values()) {
-                if (r != expandedRole) slots.get(r).closeCamera();
-            }
-            CameraSlotView v = slots.get(expandedRole);
-            gridContainer.addView(v, new LinearLayout.LayoutParams(
+            gridContainer.addView(slots.get(expandedRole), new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT));
-            v.setCameraId(CameraInfoModel.getAssignedCamera(this, expandedRole, availableCams));
             return;
         }
 
         if (!quadMode) {
-            // 2-up vertical stack (Front on top, Rear on bottom — great for portrait 1080x1920!)
-            slots.get(CameraInfoModel.Role.LEFT).closeCamera();
-            slots.get(CameraInfoModel.Role.RIGHT).closeCamera();
+            // 2-up vertical stack: Front on top, Rear below, for the portrait 1080x1920 panel.
             for (CameraInfoModel.Role r : new CameraInfoModel.Role[]{CameraInfoModel.Role.FRONT, CameraInfoModel.Role.REAR}) {
-                CameraSlotView v = slots.get(r);
-                gridContainer.addView(v, new LinearLayout.LayoutParams(
+                gridContainer.addView(slots.get(r), new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-                v.setCameraId(CameraInfoModel.getAssignedCamera(this, r, availableCams));
             }
         } else {
-            // 2x2 quad view
             LinearLayout row1 = new LinearLayout(this);
             row1.setOrientation(LinearLayout.HORIZONTAL);
             row1.addView(slots.get(CameraInfoModel.Role.FRONT), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f));
@@ -231,11 +268,53 @@ public class MainActivity extends Activity implements CameraSlotView.SlotListene
 
             gridContainer.addView(row1, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
             gridContainer.addView(row2, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-
-            for (CameraInfoModel.Role r : CameraInfoModel.Role.values()) {
-                slots.get(r).setCameraId(CameraInfoModel.getAssignedCamera(this, r, availableCams));
-            }
         }
+    }
+
+    private void toggleRecording() {
+        if (service == null) return;
+        if (service.isRecording()) {
+            service.stopRecording();
+        } else if (!service.startRecording()) {
+            Toast.makeText(this, "Can't record: CAMERA permission missing", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void lockClip() {
+        if (service == null || !service.isRecording()) {
+            Toast.makeText(this, "Not recording", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        service.lockClip();
+        Toast.makeText(this, "Locked current + previous clip", Toast.LENGTH_SHORT).show();
+    }
+
+    private void renderDvrState(boolean recording) {
+        DvrSettings s = DvrSettings.load(this);
+        btnRec.setText(recording ? "■ STOP" : "● REC");
+        btnRec.setBackgroundColor(Color.parseColor(recording ? "#B3261E" : "#252C37"));
+        dvrStatus.setTextColor(Color.parseColor(recording ? "#FF6B6B" : "#9AA3AE"));
+        dvrStatus.setText((recording ? "● RECORDING · " : "DVR idle · ")
+            + s.segmentMinutes + " min " + (s.hevc ? "H.265" : "H.264") + " · " + s.quotaGb + " GB loop");
+    }
+
+    private void showDvrSettings() {
+        DvrSettings s = DvrSettings.load(this);
+        String[] items = new String[5];
+        items[DvrSettings.SEGMENT] = "Segment length: " + s.segmentMinutes + " min";
+        items[DvrSettings.CODEC] = "Codec: " + (s.hevc ? "H.265 (HEVC)" : "H.264");
+        items[DvrSettings.STORAGE] = "Storage: " + s.storageLabel(this);
+        items[DvrSettings.QUOTA] = "Loop quota: " + s.quotaGb + " GB";
+        items[DvrSettings.AUTOSTART] = "Record on boot: " + (s.autostart ? "ON" : "OFF");
+        new AlertDialog.Builder(this)
+            .setTitle("DVR setup (applies on next REC)")
+            .setItems(items, (d, which) -> {
+                DvrSettings.cycle(this, which);
+                showDvrSettings();
+            })
+            .setPositiveButton("Done", (d, w) ->
+                renderDvrState(service != null && service.isRecording()))
+            .show();
     }
 
     @Override
@@ -251,7 +330,7 @@ public class MainActivity extends Activity implements CameraSlotView.SlotListene
             .setItems(labels, (d, which) -> {
                 String picked = (which == 0) ? null : availableCams.get(which - 1).id;
                 CameraInfoModel.setAssignedCamera(this, role, picked);
-                slots.get(role).setCameraId(picked);
+                if (service != null) service.refreshAssignments();
             })
             .show();
     }

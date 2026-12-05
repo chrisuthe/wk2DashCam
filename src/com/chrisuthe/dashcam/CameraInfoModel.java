@@ -41,7 +41,7 @@ public class CameraInfoModel {
         }
     }
 
-    private static final String PREFS = "wk2_dashcam_prefs";
+    static final String PREFS = "wk2_dashcam_prefs";
 
     public static List<CamEntry> enumerate(CameraManager cm) {
         List<CamEntry> list = new ArrayList<>();
