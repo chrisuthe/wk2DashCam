@@ -11,6 +11,7 @@ import android.opengl.GLES11Ext;
 import android.opengl.GLES20;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.SystemClock;
 import android.util.Log;
 import android.util.Size;
 import android.view.Surface;
@@ -23,6 +24,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.function.IntConsumer;
 
 /**
  * Copies each camera frame to the encoder and to any attached previews. The camera only
@@ -31,6 +33,7 @@ import java.util.concurrent.TimeUnit;
 final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
     private static final String TAG = "WK2Dashcam";
     private static final int EGL_RECORDABLE_ANDROID = 0x3142;
+    private static final int RATE_SAMPLE_FRAMES = 15;
 
     private static final String VERTEX_SHADER =
         "attribute vec4 aPos;\n"
@@ -59,6 +62,7 @@ final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
 
     private final String name;
     private final Runnable onFirstFrame;
+    private final IntConsumer onFrameRate;
     private final HandlerThread thread;
     private final Handler gl;
     private final FloatBuffer quad;
@@ -79,14 +83,19 @@ final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
     private int texId;
     private SurfaceTexture cameraTex;
     private boolean released;
-    private boolean sawFrame;
+    private int frames;
+    private long firstFrameNanos;
 
     private volatile Surface cameraSurface;
 
-    /** onFirstFrame fires on the GL thread when the camera delivers its first frame. */
-    FrameTee(String name, Size size, Runnable onFirstFrame) {
+    /**
+     * Both callbacks fire once, on the GL thread: onFirstFrame when the camera delivers a
+     * frame, onFrameRate shortly after with the rate it is really running at.
+     */
+    FrameTee(String name, Size size, Runnable onFirstFrame, IntConsumer onFrameRate) {
         this.name = name;
         this.onFirstFrame = onFirstFrame;
+        this.onFrameRate = onFrameRate;
         quad = ByteBuffer.allocateDirect(QUAD.length * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
         quad.put(QUAD).position(0);
         thread = new HandlerThread("WK2DashcamGl-" + name);
@@ -184,9 +193,16 @@ final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
             if (EGL14.eglGetCurrentSurface(EGL14.EGL_DRAW) == EGL14.EGL_NO_SURFACE) makeIdleCurrent();
             cameraTex.updateTexImage();
             cameraTex.getTransformMatrix(texMatrix);
-            if (!sawFrame) {
-                sawFrame = true;
-                onFirstFrame.run();
+            if (frames <= RATE_SAMPLE_FRAMES) {
+                long now = SystemClock.elapsedRealtimeNanos();
+                if (frames == 0) {
+                    firstFrameNanos = now;
+                    onFirstFrame.run();
+                } else if (frames == RATE_SAMPLE_FRAMES) {
+                    long fps = Math.round(RATE_SAMPLE_FRAMES * 1e9 / Math.max(1, now - firstFrameNanos));
+                    onFrameRate.accept((int) Math.max(5, Math.min(60, fps)));
+                }
+                frames++;
             }
             if (encoderEgl != EGL14.EGL_NO_SURFACE) {
                 draw(encoderEgl);

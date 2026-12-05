@@ -16,7 +16,8 @@ import java.nio.ByteBuffer;
 /** One camera's hardware encoder, cut into fixed-length fragmented MP4 segments at keyframes. */
 final class SegmentRecorder {
     private static final String TAG = "WK2Dashcam";
-    private static final int FPS = 30;
+    // The hardware H.264 encoder's rated throughput stops at 1080p30; HEVC goes to 4K.
+    private static final int MAX_AVC_PIXELS = 1920 * 1088;
 
     interface FailureListener {
         void onRecorderFailed(SegmentRecorder recorder);
@@ -28,6 +29,7 @@ final class SegmentRecorder {
     private final FailureListener failureListener;
     private final long segmentUs;
     private final Size size;
+    private final int fps;
     private final MediaCodec codec;
     private Surface inputSurface;
 
@@ -42,7 +44,7 @@ final class SegmentRecorder {
     private boolean lockCurrent;
     private File lastClosed;
 
-    SegmentRecorder(CameraInfoModel.Role role, Size size, DvrSettings settings, ClipStore store,
+    SegmentRecorder(CameraInfoModel.Role role, Size size, int fps, DvrSettings settings, ClipStore store,
                     Handler enc, FailureListener failureListener) throws IOException {
         this.role = role;
         this.store = store;
@@ -50,9 +52,10 @@ final class SegmentRecorder {
         this.failureListener = failureListener;
         this.segmentUs = settings.segmentMinutes * 60_000_000L;
         this.size = size;
+        this.fps = fps;
 
         MediaCodec c;
-        if (settings.hevc) {
+        if (settings.hevc || size.getWidth() * size.getHeight() > MAX_AVC_PIXELS) {
             try {
                 c = create(MediaFormat.MIMETYPE_VIDEO_HEVC, size);
             } catch (IOException | RuntimeException e) {
@@ -67,13 +70,13 @@ final class SegmentRecorder {
 
     private MediaCodec create(String mime, Size size) throws IOException {
         boolean hevc = MediaFormat.MIMETYPE_VIDEO_HEVC.equals(mime);
-        long pixelsPerSec = (long) size.getWidth() * size.getHeight() * FPS;
+        long pixelsPerSec = (long) size.getWidth() * size.getHeight() * fps;
         int bitrate = (int) Math.max(1_500_000L, pixelsPerSec * (hevc ? 7 : 12) / 100);
 
         MediaFormat f = MediaFormat.createVideoFormat(mime, size.getWidth(), size.getHeight());
         f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
         f.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
-        f.setInteger(MediaFormat.KEY_FRAME_RATE, FPS);
+        f.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
         // 1s GOP so segments can rotate within a second of their target length.
         f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
 
@@ -83,7 +86,7 @@ final class SegmentRecorder {
             c.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
             inputSurface = c.createInputSurface();
             c.start();
-            Log.i(TAG, role.label + " encoder " + c.getName() + " " + size + " @ " + bitrate / 1000 + "kbps");
+            Log.i(TAG, role.label + " encoder " + c.getName() + " " + size + " " + fps + "fps @ " + bitrate / 1000 + "kbps");
             return c;
         } catch (RuntimeException e) {
             c.release();

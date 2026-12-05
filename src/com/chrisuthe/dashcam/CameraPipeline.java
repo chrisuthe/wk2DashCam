@@ -52,6 +52,8 @@ final class CameraPipeline {
     private Size size;
     private FrameTee tee;
     private SegmentRecorder recorder;
+    // Measured by the tee; the recorder waits for it so the encoder is told the real rate.
+    private int frameRate;
     private long reopenNotBefore;
     private long encoderNotBefore;
 
@@ -85,6 +87,14 @@ final class CameraPipeline {
                 cameraId = id;
                 reopenNotBefore = 0;
             }
+            reconcile();
+        });
+    }
+
+    /** Retries a failed open straight away, skipping the usual backoff. */
+    void retryNow() {
+        cam.post(() -> {
+            reopenNotBefore = 0;
             reconcile();
         });
     }
@@ -157,9 +167,11 @@ final class CameraPipeline {
             return;
         }
 
-        if (canRecord && recorder == null) startRecorder();
+        if (canRecord && recorder == null && frameRate > 0) startRecorder();
         if (!recordWanted && recorder != null) retireRecorder();
-        if (previews.isEmpty() && recorder == null) {
+        // Stay open while a recorder is running or still due to start.
+        boolean recordPending = recordWanted && SystemClock.uptimeMillis() >= encoderNotBefore;
+        if (previews.isEmpty() && recorder == null && !recordPending) {
             closeDevice();
             return;
         }
@@ -197,6 +209,10 @@ final class CameraPipeline {
                             if (device != camera) return;
                             Log.i(TAG, role.label + " first frame from CAM " + targetId);
                             publish(null);
+                        }), fps -> cam.post(() -> {
+                            if (device != camera) return;
+                            frameRate = fps;
+                            reconcile();
                         }));
                         startSession(camera);
                     } catch (Throwable t) {
@@ -279,7 +295,7 @@ final class CameraPipeline {
 
     private void startRecorder() {
         try {
-            final SegmentRecorder r = new SegmentRecorder(role, size, settings, store, enc,
+            final SegmentRecorder r = new SegmentRecorder(role, size, frameRate, settings, store, enc,
                 failed -> cam.post(() -> onRecorderFailed(failed)));
             recorder = r;
             tee.setEncoder(r.getInputSurface(), () -> cam.post(() -> onRecorderFailed(r)));
@@ -320,6 +336,7 @@ final class CameraPipeline {
             tee = null;
         }
         teePreviews.clear();
+        frameRate = 0;
     }
 
     private void publish(String newStatus) {

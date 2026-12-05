@@ -236,7 +236,7 @@ public class DashcamService extends Service {
             goForeground();
             overlay.show(layout);
             main.removeCallbacks(regrantTask);
-            main.postDelayed(regrantTask, 400);
+            main.postDelayed(regrantTask, 250);
             return true;
         } catch (RuntimeException e) {
             Log.e(TAG, "Overlay failed", e);
@@ -248,7 +248,7 @@ public class DashcamService extends Service {
     private void regrantCameraAccess() {
         if (!overlay.isShown()) return;
         updateForeground();
-        refreshAssignments();
+        for (CameraPipeline p : pipelines.values()) p.retryNow();
     }
 
     void hideOverlay() {

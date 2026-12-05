@@ -35,6 +35,12 @@ public class CameraInfoModel {
             this.bestSize = bestSize;
         }
 
+        /** Analog video has non-square pixels: 720x480 is meant to be shown 4:3. */
+        public float displayAspect() {
+            if (!isExternal || bestSize == null) return 4f / 3f;
+            return (float) bestSize.getWidth() / bestSize.getHeight();
+        }
+
         public String summary() {
             String sz = bestSize != null ? (bestSize.getWidth() + "x" + bestSize.getHeight()) : "unknown";
             return "CAM " + id + " (" + facing + ", " + sz + ")";
@@ -70,6 +76,11 @@ public class CameraInfoModel {
         Size[] sizes = map.getOutputSizes(SurfaceTexture.class);
         if (sizes == null || sizes.length == 0) return new Size(1024, 768);
         if (!isExternal) {
+            // The built-in analog inputs list every size under the sun; 720x480 is what the
+            // decoder really delivers and what the stock recorder opens.
+            for (Size s : sizes) {
+                if (s.getWidth() == 720 && s.getHeight() == 480) return s;
+            }
             for (Size s : sizes) {
                 if (s.getWidth() == 1024 && s.getHeight() == 768) return s;
             }

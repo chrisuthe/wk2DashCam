@@ -4,6 +4,8 @@ import android.content.Context;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Typeface;
+import android.hardware.camera2.CameraManager;
+import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
@@ -13,12 +15,13 @@ import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Full-screen camera view drawn over whatever app is in front. Main thread only. */
+/** Floating camera view in the top two thirds of the screen, over whatever app is in front. Main thread only. */
 final class ReverseOverlay implements CameraSlotView.SlotListener {
     static final int LAYOUT_REAR = 0;
     static final int LAYOUT_REAR_SIDES = 1;
     static final int LAYOUT_QUAD = 2;
-    static final String[] LAYOUT_NAMES = {"Rear full screen", "Rear + left/right", "Quad"};
+    static final String[] LAYOUT_NAMES = {"Rear only", "Rear + left/right", "Quad"};
+    private static final int MARGIN_PX = 16;
 
     private final DashcamService service;
     private final WindowManager windowManager;
@@ -38,8 +41,6 @@ final class ReverseOverlay implements CameraSlotView.SlotListener {
         if (root != null) return;
         root = new FrameLayout(service);
         root.setBackgroundColor(Color.BLACK);
-        // Keep the badge and close button clear of the status bar.
-        root.setFitsSystemWindows(true);
 
         LinearLayout grid = new LinearLayout(service);
         grid.setOrientation(LinearLayout.VERTICAL);
@@ -63,18 +64,30 @@ final class ReverseOverlay implements CameraSlotView.SlotListener {
         close.setGravity(Gravity.CENTER);
         close.setBackgroundColor(Color.parseColor("#99000000"));
         close.setOnClickListener(v -> service.hideOverlay());
-        FrameLayout.LayoutParams closeLp = new FrameLayout.LayoutParams(120, 120, Gravity.TOP | Gravity.END);
-        closeLp.setMargins(16, 16, 16, 16);
+        FrameLayout.LayoutParams closeLp = new FrameLayout.LayoutParams(96, 96, Gravity.TOP | Gravity.END);
+        closeLp.setMargins(12, 12, 12, 12);
         root.addView(close, closeLp);
 
+        // As large as fits the top two thirds of the screen at the picture's own shape.
+        DisplayMetrics dm = service.getResources().getDisplayMetrics();
+        int statusBar = statusBarHeight();
+        int regionHeight = dm.heightPixels * 2 / 3 - statusBar;
+        float aspect = gridAspect(layout);
+        int width = Math.min(dm.widthPixels - 2 * MARGIN_PX, Math.round(regionHeight * aspect));
+        int height = Math.round(width / aspect);
+
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+            width, height,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            // Not focusable, so touches outside the picture still reach the app underneath.
             // TextureView only renders in a hardware-accelerated window.
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                 | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
-                | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+                | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+                | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.OPAQUE);
+        lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        lp.y = statusBar + (regionHeight - height) / 2;
         windowManager.addView(root, lp);
         for (CameraSlotView s : slots) s.bindPipeline(service.pipeline(s.getRole()));
     }
@@ -85,6 +98,24 @@ final class ReverseOverlay implements CameraSlotView.SlotListener {
         slots.clear();
         windowManager.removeView(root);
         root = null;
+    }
+
+    /** Width over height of the whole grid, from the rear camera's picture shape. */
+    private float gridAspect(int layout) {
+        float camera = 4f / 3f;
+        CameraManager cm = (CameraManager) service.getSystemService(Context.CAMERA_SERVICE);
+        List<CameraInfoModel.CamEntry> cams = CameraInfoModel.enumerate(cm);
+        String rearId = CameraInfoModel.getAssignedCamera(service, CameraInfoModel.Role.REAR, cams);
+        for (CameraInfoModel.CamEntry c : cams) {
+            if (c.id.equals(rearId)) camera = c.displayAspect();
+        }
+        // Rear + sides stacks a full-width picture over two half-width ones.
+        return layout == LAYOUT_REAR_SIDES ? camera * 2f / 3f : camera;
+    }
+
+    private int statusBarHeight() {
+        int id = service.getResources().getIdentifier("status_bar_height", "dimen", "android");
+        return id != 0 ? service.getResources().getDimensionPixelSize(id) : 0;
     }
 
     private CameraSlotView slot(CameraInfoModel.Role role) {
