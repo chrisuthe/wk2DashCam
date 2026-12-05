@@ -2,3 +2,7 @@ build/
 *.apk
 *.idsig
 *.jks
+.gradle/
+.idea/
+local.properties
+*.iml

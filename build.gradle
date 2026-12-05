@@ -1,0 +1,36 @@
+plugins {
+    id 'com.android.application' version '8.13.1'
+}
+
+android {
+    namespace 'com.chrisuthe.dashcam'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'com.chrisuthe.dashcam'
+        minSdk 28
+        targetSdk 33
+        versionCode 1
+        versionName '0.1'
+    }
+
+    sourceSets {
+        main {
+            manifest.srcFile 'AndroidManifest.xml'
+            java.srcDirs = ['src']
+            res.srcDirs = []
+            assets.srcDirs = []
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+}

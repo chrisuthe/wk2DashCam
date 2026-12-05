@@ -11,7 +11,8 @@ mkdir -p "$DIR/build/classes" "$DIR/build/dex"
 
 javac --release 11 -cp "$AJAR" -d "$DIR/build/classes" $(find "$DIR/src" -name '*.java')
 "$BT/d8" --min-api 28 --lib "$AJAR" --output "$DIR/build/dex" $(find "$DIR/build/classes" -name '*.class')
-"$BT/aapt2" link -o "$DIR/build/unsigned.apk" -I "$AJAR" --manifest "$DIR/AndroidManifest.xml"
+sed 's|<manifest |<manifest package="com.chrisuthe.dashcam" android:versionCode="1" android:versionName="0.1" |' "$DIR/AndroidManifest.xml" > "$DIR/build/AndroidManifest.xml"
+"$BT/aapt2" link -o "$DIR/build/unsigned.apk" -I "$AJAR" --min-sdk-version 28 --target-sdk-version 33 --manifest "$DIR/build/AndroidManifest.xml"
 
 (cd "$DIR/build/dex" && zip -q "$DIR/build/unsigned.apk" classes.dex)
 "$BT/zipalign" -f 4 "$DIR/build/unsigned.apk" "$DIR/build/aligned.apk"
