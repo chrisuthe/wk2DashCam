@@ -14,7 +14,6 @@ import java.util.Set;
 /** Segment files on disk: loop/ is the FIFO ring, locked/ is exempt from pruning. */
 final class ClipStore {
     private static final String TAG = "WK2Dashcam";
-    private static final String PART = ".part";
     private static final long MIN_FREE_BYTES = 512L << 20;
 
     private final File loopDir;
@@ -28,32 +27,31 @@ final class ClipStore {
         this.quotaBytes = quotaBytes;
     }
 
-    /** In-progress segments carry .part so a clip cut short by power loss is recognisable. */
-    synchronized File newPartFile(CameraInfoModel.Role role) {
+    /** Clips are fragmented MP4, playable at any point, so they carry their final name from the start. */
+    synchronized File newClip(CameraInfoModel.Role role) {
         loopDir.mkdirs();
         String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
-        File f = unique(loopDir, role.name() + "_" + stamp, ".mp4" + PART);
+        File f = unique(loopDir, role.name() + "_" + stamp, ".mp4");
         active.add(f);
         return f;
     }
 
-    synchronized File finish(File part, boolean lock) {
-        active.remove(part);
-        String name = part.getName();
-        String stem = name.substring(0, name.length() - (".mp4" + PART).length());
-        File dir = lock ? lockedDir : loopDir;
-        dir.mkdirs();
-        File done = unique(dir, stem, ".mp4");
-        if (!part.renameTo(done)) {
-            Log.w(TAG, "Could not rename " + part + " -> " + done);
-            return part;
+    /** Marks a clip closed and prunable; a locked clip moves to locked/. */
+    synchronized File finish(File clip, boolean lock) {
+        active.remove(clip);
+        if (!lock) return clip;
+        lockedDir.mkdirs();
+        File dest = unique(lockedDir, clip.getName().replace(".mp4", ""), ".mp4");
+        if (!clip.renameTo(dest)) {
+            Log.w(TAG, "Could not lock " + clip);
+            return clip;
         }
-        return done;
+        return dest;
     }
 
-    synchronized void discard(File part) {
-        active.remove(part);
-        part.delete();
+    synchronized void discard(File clip) {
+        active.remove(clip);
+        clip.delete();
     }
 
     synchronized void lock(File clip) {
