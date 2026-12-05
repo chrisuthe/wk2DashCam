@@ -32,7 +32,9 @@ final class FragmentedMp4Writer {
     private long lastDuration = TIMESCALE / 30;
 
     /** paramSets is the encoder's codec config (VPS/SPS/PPS) in Annex B form. */
-    FragmentedMp4Writer(File file, boolean hevc, int width, int height, byte[] paramSets) throws IOException {
+    /** sarNum:sarDen is the pixel shape; analog video is not square-pixel. */
+    FragmentedMp4Writer(File file, boolean hevc, int width, int height, int sarNum, int sarDen,
+                        byte[] paramSets) throws IOException {
         this.hevc = hevc;
         List<byte[]> vps = new ArrayList<>();
         List<byte[]> sps = new ArrayList<>();
@@ -54,7 +56,7 @@ final class FragmentedMp4Writer {
         out = new FileOutputStream(file);
         try {
             out.write(box("ftyp", ascii("isom"), u32(0x200), ascii("isom"), ascii("iso6"), ascii("mp41")));
-            out.write(moov(width, height, config));
+            out.write(moov(width, height, sarNum, sarDen, config));
         } catch (IOException e) {
             out.close();
             throw e;
@@ -274,7 +276,7 @@ final class FragmentedMp4Writer {
         o.write(nal, 0, nal.length);
     }
 
-    private byte[] moov(int width, int height, byte[] config) {
+    private byte[] moov(int width, int height, int sarNum, int sarDen, byte[] config) {
         ByteBuffer mvhd = ByteBuffer.allocate(100);
         mvhd.putInt(0).putInt(0).putInt(0).putInt(TIMESCALE).putInt(0);
         mvhd.putInt(0x00010000).putShort((short) 0x0100).position(mvhd.position() + 10);
@@ -286,7 +288,7 @@ final class FragmentedMp4Writer {
         tkhd.putInt(0x000003).putInt(0).putInt(0).putInt(1).putInt(0).putInt(0);
         tkhd.position(tkhd.position() + 16);
         for (int m : UNITY_MATRIX) tkhd.putInt(m);
-        tkhd.putInt(width << 16).putInt(height << 16);
+        tkhd.putInt((width * sarNum / sarDen) << 16).putInt(height << 16);
 
         ByteBuffer mdhd = ByteBuffer.allocate(24);
         mdhd.putInt(0).putInt(0).putInt(0).putInt(TIMESCALE).putInt(0);
@@ -307,7 +309,8 @@ final class FragmentedMp4Writer {
         entry.putShort((short) 0x0018).putShort((short) -1);
 
         byte[] stbl = box("stbl",
-            box("stsd", u32(0), u32(1), box(hevc ? "hvc1" : "avc1", entry.array(), config)),
+            box("stsd", u32(0), u32(1), box(hevc ? "hvc1" : "avc1", entry.array(), config,
+                box("pasp", u32(sarNum), u32(sarDen)))),
             box("stts", u32(0), u32(0)),
             box("stsc", u32(0), u32(0)),
             box("stsz", u32(0), u32(0), u32(0)),

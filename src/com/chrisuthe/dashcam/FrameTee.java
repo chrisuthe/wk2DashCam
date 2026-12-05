@@ -107,13 +107,18 @@ final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
      * onSignal fires whenever the picture goes away (frames stop, or turn into a flat
      * field as an unpowered analog camera gives) or comes back.
      */
-    FrameTee(String name, Size size, Runnable onFirstFrame, IntConsumer onFrameRate, Consumer<Boolean> onSignal) {
+    /** cropLeft is the fraction of the picture's width to cut from its left edge. */
+    FrameTee(String name, Size size, float cropLeft, Runnable onFirstFrame, IntConsumer onFrameRate,
+             Consumer<Boolean> onSignal) {
         this.name = name;
         this.onFirstFrame = onFirstFrame;
         this.onFrameRate = onFrameRate;
         this.onSignal = onSignal;
         quad = ByteBuffer.allocateDirect(QUAD.length * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
-        quad.put(QUAD).position(0);
+        float[] q = QUAD.clone();
+        q[2] = cropLeft;
+        q[10] = cropLeft;
+        quad.put(q).position(0);
         thread = new HandlerThread("WK2DashcamGl-" + name);
         thread.start();
         gl = new Handler(thread.getLooper());

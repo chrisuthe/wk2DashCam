@@ -29,6 +29,8 @@ final class SegmentRecorder {
     private final FailureListener failureListener;
     private final long segmentUs;
     private final Size size;
+    private final int sarNum;
+    private final int sarDen;
     private final int fps;
     private final MediaCodec codec;
     private Surface inputSurface;
@@ -44,7 +46,8 @@ final class SegmentRecorder {
     private boolean lockCurrent;
     private File lastClosed;
 
-    SegmentRecorder(CameraInfoModel.Role role, Size size, int fps, DvrSettings settings, ClipStore store,
+    /** displayAspect is the picture's real width over height, which for analog differs from the pixel grid. */
+    SegmentRecorder(CameraInfoModel.Role role, Size size, float displayAspect, int fps, DvrSettings settings, ClipStore store,
                     Handler enc, FailureListener failureListener) throws IOException {
         this.role = role;
         this.store = store;
@@ -52,6 +55,11 @@ final class SegmentRecorder {
         this.failureListener = failureListener;
         this.segmentUs = settings.segmentMinutes * 60_000_000L;
         this.size = size;
+        int num = Math.round(displayAspect * size.getHeight());
+        int den = size.getWidth();
+        int g = java.math.BigInteger.valueOf(num).gcd(java.math.BigInteger.valueOf(den)).intValue();
+        this.sarNum = num / g;
+        this.sarDen = den / g;
         this.fps = fps;
 
         MediaCodec c;
@@ -191,7 +199,7 @@ final class SegmentRecorder {
         File f = store.newClip(role);
         try {
             boolean hevc = MediaFormat.MIMETYPE_VIDEO_HEVC.equals(trackFormat.getString(MediaFormat.KEY_MIME));
-            writer = new FragmentedMp4Writer(f, hevc, size.getWidth(), size.getHeight(), codecConfig());
+            writer = new FragmentedMp4Writer(f, hevc, size.getWidth(), size.getHeight(), sarNum, sarDen, codecConfig());
             clipFile = f;
             samples = 0;
             segStartUs = pts;

@@ -27,6 +27,8 @@ final class CameraPipeline {
     private static final String TAG = "WK2Dashcam";
     private static final long REOPEN_BACKOFF_MS = 3000;
     private static final long ENCODER_BACKOFF_MS = 5000;
+    // The video decoder pads the left of its 720-wide analog picture with 20 black pixels.
+    private static final float ANALOG_CROP_LEFT = 20f / 720f;
 
     interface Listener {
         /** status is null while frames are flowing. */
@@ -50,6 +52,7 @@ final class CameraPipeline {
     private CameraDevice device;
     private boolean opening;
     private Size size;
+    private boolean external;
     private FrameTee tee;
     private SegmentRecorder recorder;
     // Measured by the tee; the recorder waits for it so the encoder is told the real rate.
@@ -191,6 +194,7 @@ final class CameraPipeline {
             CameraCharacteristics cc = cameraManager.getCameraCharacteristics(targetId);
             Integer lf = cc.get(CameraCharacteristics.LENS_FACING);
             boolean ext = lf != null && lf == CameraCharacteristics.LENS_FACING_EXTERNAL;
+            external = ext;
             size = CameraInfoModel.pickBestPreviewSize(
                 cc.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP), ext);
             Log.i(TAG, role.label + " openCamera(" + targetId + ") size=" + size);
@@ -207,7 +211,8 @@ final class CameraPipeline {
                     Log.i(TAG, role.label + " onOpened CAM " + targetId);
                     device = camera;
                     try {
-                        tee = new FrameTee(role.label, size, () -> cam.post(() -> {
+                        float crop = !external && size.getWidth() == 720 ? ANALOG_CROP_LEFT : 0f;
+                        tee = new FrameTee(role.label, size, crop, () -> cam.post(() -> {
                             if (device != camera) return;
                             Log.i(TAG, role.label + " first frame from CAM " + targetId);
                             publish(null);
@@ -302,7 +307,8 @@ final class CameraPipeline {
 
     private void startRecorder() {
         try {
-            final SegmentRecorder r = new SegmentRecorder(role, size, frameRate, settings, store, enc,
+            final SegmentRecorder r = new SegmentRecorder(role, size,
+                external ? (float) size.getWidth() / size.getHeight() : 4f / 3f, frameRate, settings, store, enc,
                 failed -> cam.post(() -> onRecorderFailed(failed)));
             recorder = r;
             tee.setEncoder(r.getInputSurface(), () -> cam.post(() -> onRecorderFailed(r)));
@@ -345,6 +351,8 @@ final class CameraPipeline {
         teePreviews.clear();
         frameRate = 0;
         signalLost = false;
+        // "Frames flowing" must not outlive the camera; the reverse confirmation reads it.
+        if (status == null) status = "CAM " + cameraId + " closed";
     }
 
     private void publish(String newStatus) {
