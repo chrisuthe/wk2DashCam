@@ -9,7 +9,8 @@ AJAR="$(ls "$SDK"/platforms/android-*/android.jar | sort -V | tail -n 1)"
 rm -rf "$DIR/build"
 mkdir -p "$DIR/build/classes" "$DIR/build/dex"
 
-javac --release 11 -cp "$AJAR" -d "$DIR/build/classes" $(find "$DIR/src" -name '*.java')
+SRCS=$(find "$DIR/src" -path "$DIR/src/test" -prune -o -name '*.java' -print)
+javac --release 11 -cp "$AJAR" -d "$DIR/build/classes" $SRCS
 "$BT/d8" --min-api 28 --lib "$AJAR" --output "$DIR/build/dex" $(find "$DIR/build/classes" -name '*.class')
 sed 's|<manifest |<manifest package="com.chrisuthe.dashcam" android:versionCode="1" android:versionName="0.1" |' "$DIR/AndroidManifest.xml" > "$DIR/build/AndroidManifest.xml"
 "$BT/aapt2" link -o "$DIR/build/unsigned.apk" -I "$AJAR" --min-sdk-version 28 --target-sdk-version 33 --manifest "$DIR/build/AndroidManifest.xml"
