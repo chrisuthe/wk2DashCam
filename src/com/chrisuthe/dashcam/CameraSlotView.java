@@ -171,6 +171,11 @@ public class CameraSlotView extends FrameLayout implements CameraPipeline.Listen
         });
     }
 
+    /** For the reverse overlay, where the picture should be clean. */
+    void hideBadge() {
+        headerBadge.setVisibility(GONE);
+    }
+
     private void renderBadge() {
         String text = role.label + "  [" + detail + (fps > 0 ? " · " + fps + "fps" : "") + "]";
         if (recording) text += "  ● REC";

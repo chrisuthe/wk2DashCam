@@ -24,6 +24,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
 /**
@@ -34,6 +35,11 @@ final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
     private static final String TAG = "WK2Dashcam";
     private static final int EGL_RECORDABLE_ANDROID = 0x3142;
     private static final int RATE_SAMPLE_FRAMES = 15;
+    // Signal probe: a small downsample of the picture, checked a couple of times a second.
+    private static final int PROBE_SIZE = 16;
+    private static final int PROBE_EVERY_FRAMES = 12;
+    private static final int FLAT_RANGE = 30;
+    private static final long STALL_MS = 1500;
 
     private static final String VERTEX_SHADER =
         "attribute vec4 aPos;\n"
@@ -63,6 +69,9 @@ final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
     private final String name;
     private final Runnable onFirstFrame;
     private final IntConsumer onFrameRate;
+    private final Consumer<Boolean> onSignal;
+    private final ByteBuffer probe = ByteBuffer.allocateDirect(PROBE_SIZE * PROBE_SIZE * 4);
+    private final Runnable stallCheck = this::checkStall;
     private final HandlerThread thread;
     private final Handler gl;
     private final FloatBuffer quad;
@@ -85,17 +94,24 @@ final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
     private boolean released;
     private int frames;
     private long firstFrameNanos;
+    private long lastFrameMs;
+    private int sinceProbe;
+    private int flatProbes;
+    private boolean signalLive = true;
 
     private volatile Surface cameraSurface;
 
     /**
-     * Both callbacks fire once, on the GL thread: onFirstFrame when the camera delivers a
-     * frame, onFrameRate shortly after with the rate it is really running at.
+     * All callbacks fire on the GL thread. onFirstFrame and onFrameRate fire once: when the
+     * camera delivers a frame, and shortly after with the rate it is really running at.
+     * onSignal fires whenever the picture goes away (frames stop, or turn into a flat
+     * field as an unpowered analog camera gives) or comes back.
      */
-    FrameTee(String name, Size size, Runnable onFirstFrame, IntConsumer onFrameRate) {
+    FrameTee(String name, Size size, Runnable onFirstFrame, IntConsumer onFrameRate, Consumer<Boolean> onSignal) {
         this.name = name;
         this.onFirstFrame = onFirstFrame;
         this.onFrameRate = onFrameRate;
+        this.onSignal = onSignal;
         quad = ByteBuffer.allocateDirect(QUAD.length * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
         quad.put(QUAD).position(0);
         thread = new HandlerThread("WK2DashcamGl-" + name);
@@ -121,6 +137,40 @@ final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
         if (!done || failure[0] != null) {
             thread.quitSafely();
             throw new IllegalStateException("GL setup failed", failure[0]);
+        }
+        gl.postDelayed(stallCheck, 1000);
+    }
+
+    private void checkStall() {
+        if (released) return;
+        if (frames > 0 && SystemClock.uptimeMillis() - lastFrameMs > STALL_MS) setSignal(false, "frames stopped");
+        gl.postDelayed(stallCheck, 1000);
+    }
+
+    private void setSignal(boolean live, String why) {
+        if (signalLive == live) return;
+        signalLive = live;
+        Log.i(TAG, name + " video signal " + (live ? "back" : "lost: " + why));
+        onSignal.accept(live);
+    }
+
+    /** A live picture always has detail in it; a dead input is one flat colour. */
+    private void probeSignal() {
+        draw(idleSurface);
+        probe.clear();
+        GLES20.glReadPixels(0, 0, PROBE_SIZE, PROBE_SIZE, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, probe);
+        int min = Integer.MAX_VALUE;
+        int max = 0;
+        for (int i = 0; i < PROBE_SIZE * PROBE_SIZE * 4; i += 4) {
+            int v = (probe.get(i) & 0xFF) + (probe.get(i + 1) & 0xFF) + (probe.get(i + 2) & 0xFF);
+            if (v < min) min = v;
+            if (v > max) max = v;
+        }
+        if (max - min > FLAT_RANGE) {
+            flatProbes = 0;
+            setSignal(true, null);
+        } else if (++flatProbes >= 2) {
+            setSignal(false, "flat picture, range " + (max - min));
         }
     }
 
@@ -193,6 +243,11 @@ final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
             if (EGL14.eglGetCurrentSurface(EGL14.EGL_DRAW) == EGL14.EGL_NO_SURFACE) makeIdleCurrent();
             cameraTex.updateTexImage();
             cameraTex.getTransformMatrix(texMatrix);
+            lastFrameMs = SystemClock.uptimeMillis();
+            if (++sinceProbe >= PROBE_EVERY_FRAMES) {
+                sinceProbe = 0;
+                probeSignal();
+            }
             if (frames <= RATE_SAMPLE_FRAMES) {
                 long now = SystemClock.elapsedRealtimeNanos();
                 if (frames == 0) {
@@ -256,7 +311,7 @@ final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
         if (context == EGL14.EGL_NO_CONTEXT) throw eglError("eglCreateContext");
 
         idleSurface = EGL14.eglCreatePbufferSurface(display, config,
-            new int[]{EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE}, 0);
+            new int[]{EGL14.EGL_WIDTH, PROBE_SIZE, EGL14.EGL_HEIGHT, PROBE_SIZE, EGL14.EGL_NONE}, 0);
         if (idleSurface == EGL14.EGL_NO_SURFACE) throw eglError("eglCreatePbufferSurface");
         makeIdleCurrent();
 

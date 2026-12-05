@@ -35,9 +35,15 @@ public class DashcamService extends Service {
     private static final String CHANNEL = "dvr";
     private static final int NOTIFICATION_ID = 1;
     private static final String PREF_RECORDING = "dvr_recording_wanted";
+    // Tells SyuBridge our reverse view has a picture; without it SyuBridge restores the stock view.
+    private static final String ACTION_REVERSE_SHOWN = "com.chrisuthe.syubridge.REVERSE_SHOWN";
 
     interface StateListener {
         void onDvrState(boolean recording);
+    }
+
+    interface ReverseListener {
+        void onReverse(boolean on);
     }
 
     class LocalBinder extends Binder {
@@ -55,6 +61,10 @@ public class DashcamService extends Service {
     // startForeground(), and a visible overlay window counts as foreground, so ask again
     // once the overlay is on screen and then retry the cameras.
     private final Runnable regrantTask = this::regrantCameraAccess;
+    private final Runnable regrantBackupTask = () -> regrantCameraAccess();
+    private final CameraPipeline.Listener rearWatch = (status, detail, rec) -> {
+        if (status == null) main.post(this::confirmReverseShown);
+    };
 
     private CameraManager cameraManager;
     private HandlerThread camThread;
@@ -63,6 +73,9 @@ public class DashcamService extends Service {
     private boolean bound;
     private boolean recording;
     private StateListener stateListener;
+    private ReverseListener reverseListener;
+    private boolean reverse;
+    private boolean reverseConfirmed;
     private ReverseOverlay overlay;
 
     private final CameraManager.AvailabilityCallback availCb = new CameraManager.AvailabilityCallback() {
@@ -140,6 +153,7 @@ public class DashcamService extends Service {
     public boolean onUnbind(Intent intent) {
         bound = false;
         stateListener = null;
+        reverseListener = null;
         if (!recording && !overlay.isShown()) stopSelf();
         return true;
     }
@@ -150,6 +164,7 @@ public class DashcamService extends Service {
         main.removeCallbacks(refreshTask);
         main.removeCallbacks(hideOverlayTask);
         main.removeCallbacks(regrantTask);
+        main.removeCallbacks(regrantBackupTask);
         overlay.hide();
         cameraManager.unregisterAvailabilityCallback(availCb);
         final HandlerThread ct = camThread;
@@ -215,10 +230,40 @@ public class DashcamService extends Service {
         updateForeground();
     }
 
-    /** Reverse gear changed. Returns false if the overlay was not shown. */
+    /** The DVR screen, while it is in front, shows reverse itself instead of the overlay. */
+    void setReverseListener(ReverseListener l) {
+        boolean handoff = l == null && reverseListener != null && reverse && !overlay.isShown();
+        reverseListener = l;
+        if (handoff) {
+            DvrSettings s = DvrSettings.load(this);
+            if (s.reverseOverlay) showOverlay(s.reverseLayout);
+        }
+    }
+
+    private void confirmReverseShown() {
+        if (!reverse || reverseConfirmed) return;
+        if (!overlay.isShown() && reverseListener == null) return;
+        reverseConfirmed = true;
+        sendBroadcast(new Intent(ACTION_REVERSE_SHOWN));
+    }
+
+    /** Reverse gear changed. Returns false if nothing of ours is showing it. */
     boolean setReverse(boolean on) {
         main.removeCallbacks(hideOverlayTask);
         DvrSettings s = DvrSettings.load(this);
+        CameraPipeline rear = pipelines.get(CameraInfoModel.Role.REAR);
+        reverse = on;
+        if (on) {
+            reverseConfirmed = false;
+            rear.addListener(rearWatch);
+        } else {
+            rear.removeListener(rearWatch);
+        }
+        if (reverseListener != null && !overlay.isShown()) {
+            reverseListener.onReverse(on);
+            // No overlay, so the caller still has to settle the foreground state itself.
+            return false;
+        }
         if (!on) {
             // Keep the view up briefly so a quick shuffle between R and D doesn't flicker it.
             if (overlay.isShown()) main.postDelayed(hideOverlayTask, s.reverseHoldSeconds * 1000L);
@@ -234,9 +279,11 @@ public class DashcamService extends Service {
         }
         try {
             goForeground();
-            overlay.show(layout);
             main.removeCallbacks(regrantTask);
-            main.postDelayed(regrantTask, 250);
+            main.removeCallbacks(regrantBackupTask);
+            // Ask as soon as the window draws; the later attempt covers a grant that lags behind it.
+            overlay.show(layout, () -> main.postDelayed(regrantTask, 60));
+            main.postDelayed(regrantBackupTask, 350);
             return true;
         } catch (RuntimeException e) {
             Log.e(TAG, "Overlay failed", e);

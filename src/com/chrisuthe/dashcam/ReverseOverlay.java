@@ -7,6 +7,7 @@ import android.graphics.Typeface;
 import android.hardware.camera2.CameraManager;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
+import android.view.ViewTreeObserver;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -37,10 +38,20 @@ final class ReverseOverlay implements CameraSlotView.SlotListener {
         return root != null;
     }
 
-    void show(int layout) {
+    /** onDrawn runs once, when the window is about to draw its first frame. */
+    void show(int layout, Runnable onDrawn) {
         if (root != null) return;
         root = new FrameLayout(service);
         root.setBackgroundColor(Color.BLACK);
+        final FrameLayout shown = root;
+        shown.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+            @Override
+            public boolean onPreDraw() {
+                shown.getViewTreeObserver().removeOnPreDrawListener(this);
+                onDrawn.run();
+                return true;
+            }
+        });
 
         LinearLayout grid = new LinearLayout(service);
         grid.setOrientation(LinearLayout.VERTICAL);
@@ -120,6 +131,7 @@ final class ReverseOverlay implements CameraSlotView.SlotListener {
 
     private CameraSlotView slot(CameraInfoModel.Role role) {
         CameraSlotView v = new CameraSlotView(service, role, this);
+        v.hideBadge();
         slots.add(v);
         return v;
     }

@@ -46,6 +46,8 @@ public class MainActivity extends Activity implements CameraSlotView.SlotListene
     private final Map<CameraInfoModel.Role, CameraSlotView> slots = new EnumMap<>(CameraInfoModel.Role.class);
     private List<CameraInfoModel.CamEntry> availableCams = new ArrayList<>();
     private CameraInfoModel.Role expandedRole = null;
+    private CameraInfoModel.Role expandedBeforeReverse;
+    private boolean reverseView;
     private boolean quadMode = false; // false = 2-up (Front+Rear), true = 4-up (Front+Rear+Left+Right)
 
     private final Runnable debouncedRefresh = this::refreshInventory;
@@ -58,6 +60,7 @@ public class MainActivity extends Activity implements CameraSlotView.SlotListene
                 slot.bindPipeline(service.pipeline(slot.getRole()));
             }
             service.setStateListener(MainActivity.this::renderDvrState);
+            service.setReverseListener(MainActivity.this::onReverse);
             service.refreshAssignments();
         }
 
@@ -208,8 +211,10 @@ public class MainActivity extends Activity implements CameraSlotView.SlotListene
         for (CameraSlotView slot : slots.values()) {
             slot.unbindPipeline();
         }
+        onReverse(false);
         if (service != null) {
             service.setStateListener(null);
+            service.setReverseListener(null);
             service = null;
         }
         if (bindRequested) {
@@ -235,6 +240,19 @@ public class MainActivity extends Activity implements CameraSlotView.SlotListene
         infoBanner.setText("WK2 DASHCAM · " + availableCams.size() + " CAMS (" + extCount + " USB)");
         Log.i(TAG, "Enumerated " + availableCams.size() + " cameras (" + extCount + " external/USB)");
         if (service != null) service.refreshAssignments();
+    }
+
+    /** In reverse the rear camera takes the whole screen, then the previous layout comes back. */
+    private void onReverse(boolean on) {
+        if (on == reverseView) return;
+        reverseView = on;
+        if (on) {
+            expandedBeforeReverse = expandedRole;
+            expandedRole = CameraInfoModel.Role.REAR;
+        } else {
+            expandedRole = expandedBeforeReverse;
+        }
+        rebuildGrid();
     }
 
     // Slots open and close their camera by entering and leaving the layout.

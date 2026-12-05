@@ -54,6 +54,8 @@ final class CameraPipeline {
     private SegmentRecorder recorder;
     // Measured by the tee; the recorder waits for it so the encoder is told the real rate.
     private int frameRate;
+    // The truck cuts the rear camera's power at speed; recording pauses until the picture is back.
+    private boolean signalLost;
     private long reopenNotBefore;
     private long encoderNotBefore;
 
@@ -167,8 +169,8 @@ final class CameraPipeline {
             return;
         }
 
-        if (canRecord && recorder == null && frameRate > 0) startRecorder();
-        if (!recordWanted && recorder != null) retireRecorder();
+        if (canRecord && recorder == null && frameRate > 0 && !signalLost) startRecorder();
+        if ((!recordWanted || signalLost) && recorder != null) retireRecorder();
         // Stay open while a recorder is running or still due to start.
         boolean recordPending = recordWanted && SystemClock.uptimeMillis() >= encoderNotBefore;
         if (previews.isEmpty() && recorder == null && !recordPending) {
@@ -212,6 +214,11 @@ final class CameraPipeline {
                         }), fps -> cam.post(() -> {
                             if (device != camera) return;
                             frameRate = fps;
+                            reconcile();
+                        }), live -> cam.post(() -> {
+                            if (device != camera) return;
+                            signalLost = !live;
+                            status = live ? null : "Camera off\nNo video from CAM " + targetId;
                             reconcile();
                         }));
                         startSession(camera);
@@ -337,6 +344,7 @@ final class CameraPipeline {
         }
         teePreviews.clear();
         frameRate = 0;
+        signalLost = false;
     }
 
     private void publish(String newStatus) {
