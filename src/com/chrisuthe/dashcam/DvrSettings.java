@@ -12,7 +12,17 @@ final class DvrSettings {
     static final int SEGMENT = 0, CODEC = 1, STORAGE = 2, QUOTA = 3, AUTOSTART = 4;
     static final int REVERSE = 5, REVERSE_LAYOUT = 6, REVERSE_HOLD = 7;
 
-    private static final int[] SEGMENT_MINUTES = {1, 3, 5};
+    static final int[] SEGMENT_MINUTES = {1, 3, 5};
+
+    /**
+     * Requested crash-clip retention, in seconds, offered by the cycle control.
+     *
+     * Clips are only ever complete files, so this is treated as a floor: the
+     * effective window is rounded up to a whole number of segments by
+     * effectiveCycleSeconds(). A 30s request against 1-min segments therefore
+     * retains one 1-min clip rather than a truncated fragment.
+     */
+    static final int[] CYCLE_SECONDS = {30, 300, 600};
     private static final int[] QUOTA_GB = {4, 8, 16, 32, 64, 128};
     private static final int[] HOLD_SECONDS = {0, 3, 5};
 
@@ -79,7 +89,15 @@ final class DvrSettings {
         DvrSettings s = load(ctx);
         SharedPreferences.Editor e = prefs(ctx).edit();
         switch (which) {
-            case SEGMENT: e.putInt("dvr_segment_min", next(SEGMENT_MINUTES, s.segmentMinutes)); break;
+            // Length of retained crash footage. Both halves of the pairing move
+            // together so the window stays a multiple of the segment length.
+            case SEGMENT: {
+                int i = indexOf(SEGMENT_MINUTES, s.segmentMinutes);
+                int n = (i + 1) % SEGMENT_MINUTES.length;
+                e.putInt("dvr_segment_min", SEGMENT_MINUTES[n]);
+                e.putInt("dvr_cycle_s", CYCLE_SECONDS[n]);
+                break;
+            }
             case CODEC: e.putBoolean("dvr_hevc", !s.hevc); break;
             case STORAGE: e.putInt("dvr_storage_index", (s.storageIndex + 1) % storageRoots(ctx).size()); break;
             case QUOTA: e.putInt("dvr_quota_gb", next(QUOTA_GB, s.quotaGb)); break;
@@ -92,6 +110,30 @@ final class DvrSettings {
             default: break;
         }
         e.apply();
+    }
+
+    static int indexOf(int[] options, int current) {
+        for (int i = 0; i < options.length; i++) {
+            if (options[i] == current) return i;
+        }
+        return -1;
+    }
+
+    /** Seconds of crash footage to retain; must be a multiple of the segment length. */
+    static int cycleSeconds(int segmentMinutes) {
+        int i = indexOf(SEGMENT_MINUTES, segmentMinutes);
+        return i < 0 ? CYCLE_SECONDS[0] : CYCLE_SECONDS[i];
+    }
+
+    /**
+     * Retention actually applied, in seconds: the requested window rounded up to
+     * whole segments, so a retained clip is never a partial file.
+     */
+    static int effectiveCycleSeconds(int requestedSeconds, int segmentMinutes) {
+        int segSecs = segmentMinutes * 60;
+        if (segSecs <= 0 || requestedSeconds <= 0) return segSecs;
+        int clips = (requestedSeconds + segSecs - 1) / segSecs;   // ceiling divide
+        return clips * segSecs;
     }
 
     private static int next(int[] options, int current) {

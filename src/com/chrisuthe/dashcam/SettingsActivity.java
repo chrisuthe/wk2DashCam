@@ -144,7 +144,11 @@ public class SettingsActivity extends Activity {
         for (int i = 0; i < ROWS.length; i++) {
             switch (ROWS[i]) {
                 case DvrSettings.SEGMENT:
-                    rowValues[i].setText(String.format(Locale.US, "%d min", s.segmentMinutes));
+                    // Show the window actually retained, which is rounded to whole clips.
+                    rowValues[i].setText(String.format(Locale.US, "%d min / %s clip",
+                            s.segmentMinutes,
+                            cycleLabel(DvrSettings.effectiveCycleSeconds(
+                                    DvrSettings.cycleSeconds(s.segmentMinutes), s.segmentMinutes))));
                     break;
                 case DvrSettings.CODEC:
                     rowValues[i].setText(s.hevc ? "H.265 (HEVC)" : "H.264");
@@ -178,7 +182,7 @@ public class SettingsActivity extends Activity {
 
     private static String rowCaption(int row) {
         switch (row) {
-            case DvrSettings.SEGMENT: return "Segment length";
+            case DvrSettings.SEGMENT: return "Segment / crash clip";
             case DvrSettings.CODEC: return "Codec";
             case DvrSettings.STORAGE: return "Storage";
             case DvrSettings.QUOTA: return "Loop quota";
@@ -189,6 +193,13 @@ public class SettingsActivity extends Activity {
             case ACTION_TEST_OVERLAY: return "Show overlay now (test)";
             default: return "";
         }
+    }
+
+    /** e.g. 60 -> "1 min". Never fractional, because the value is a whole-clip count. */
+    private static String cycleLabel(int seconds) {
+        return seconds % 60 == 0
+                ? String.format(Locale.US, "%d min", seconds / 60)
+                : seconds + "s";
     }
 
     private Button makeBarButton(String label) {

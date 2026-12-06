@@ -42,4 +42,8 @@ android {
 
 dependencies {
     testImplementation 'junit:junit:4.13.2'
+
+    // DvrSettings reads SharedPreferences, so its tests run under Robolectric.
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+    testImplementation 'androidx.test:core:1.6.1'
 }

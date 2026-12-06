@@ -61,6 +61,21 @@ final class ClipStore {
         if (!clip.renameTo(dest)) Log.w(TAG, "Could not lock " + clip);
     }
 
+    /**
+     * Deletes loop clips older than the crash-clip window. Locked clips are left
+     * alone: the user asked to keep them. Always follows the quota prune, which is
+     * what protects the disk; this only bounds how much footage is retained.
+     */
+    synchronized void pruneByAge(long maxAgeUs) {
+        File[] files = loopDir.listFiles();
+        if (files == null || maxAgeUs <= 0) return;
+        long cutoff = System.currentTimeMillis() - (maxAgeUs / 1000L);
+        for (File f : files) {
+            if (active.contains(f) || f.lastModified() >= cutoff) continue;
+            if (f.delete()) Log.i(TAG, "Expired " + f.getName());
+        }
+    }
+
     /** Deletes oldest loop clips until under quota and above the free-space floor. */
     synchronized void prune() {
         File[] files = loopDir.listFiles();

@@ -1,0 +1,138 @@
+package com.chrisuthe.dashcam;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+
+import android.content.Context;
+
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+
+/**
+ * Covers the crash-clip window and its pairing with the segment length.
+ *
+ * The pairing is the subtle part: a cycle that is not a multiple of the segment
+ * would cut a clip mid-file, so every offered option has to divide evenly.
+ */
+@RunWith(RobolectricTestRunner.class)
+public class DvrSettingsTest {
+
+    private Context ctx;
+
+    @Before
+    public void setUp() {
+        ctx = RuntimeEnvironment.getApplication();
+        for (int which = 0; which <= DvrSettings.REVERSE_HOLD; which++) {
+            DvrSettings.prefs(ctx).edit().remove(keyFor(which)).apply();
+        }
+    }
+
+    /** Keys are private to DvrSettings, so reach them by name for cleanup. */
+    private static String keyFor(int which) {
+        switch (which) {
+            case DvrSettings.SEGMENT: return "dvr_segment_min";
+            case DvrSettings.CODEC: return "dvr_hevc";
+            case DvrSettings.STORAGE: return "dvr_storage_index";
+            case DvrSettings.QUOTA: return "dvr_quota_gb";
+            case DvrSettings.AUTOSTART: return "dvr_autostart";
+            case DvrSettings.REVERSE: return "reverse_overlay";
+            case DvrSettings.REVERSE_LAYOUT: return "reverse_layout";
+            default: return "reverse_hold_s";
+        }
+    }
+
+    // --- the invariant that matters --------------------------------------
+
+    /**
+     * The invariant the retention logic depends on: whatever the user asks for, the
+     * window applied is a whole number of clips, so a retained clip is never partial.
+     */
+    @Test
+    public void effectiveWindowIsAlwaysAWholeNumberOfClips() {
+        for (int mins : DvrSettings.SEGMENT_MINUTES) {
+            for (int requested : DvrSettings.CYCLE_SECONDS) {
+                int segSecs = mins * 60;
+                int effective = DvrSettings.effectiveCycleSeconds(requested, mins);
+                assertTrue("effective " + effective + "s must be a multiple of " + segSecs + "s",
+                        effective % segSecs == 0);
+                assertTrue("must retain at least what was asked for",
+                        effective >= requested);
+            }
+        }
+    }
+
+    /** A request shorter than one clip still keeps that whole clip, not a fragment. */
+    @Test
+    public void shortRequestRoundsUpToOneClip() {
+        assertEquals(60, DvrSettings.effectiveCycleSeconds(30, 1));
+        assertEquals(300, DvrSettings.effectiveCycleSeconds(60, 5));
+    }
+
+    @Test
+    public void wholeClipRequestIsUnchanged() {
+        assertEquals(180, DvrSettings.effectiveCycleSeconds(180, 3));
+        assertEquals(600, DvrSettings.effectiveCycleSeconds(600, 5));
+    }
+
+    @Test
+    public void nonsenseInputsFallBackRatherThanZero() {
+        assertEquals(0, DvrSettings.effectiveCycleSeconds(30, 0));
+        assertEquals(60, DvrSettings.effectiveCycleSeconds(-5, 1));
+    }
+
+    @Test
+    public void cycleSecondsCoversEachSegmentChoice() {
+        assertEquals(30, DvrSettings.cycleSeconds(1));
+        assertEquals(300, DvrSettings.cycleSeconds(3));
+        assertEquals(600, DvrSettings.cycleSeconds(5));
+    }
+
+    /** A segment length from an older build must not produce a zero-length window. */
+    @Test
+    public void unknownSegmentFallsBackToShortestCycle() {
+        assertEquals(DvrSettings.CYCLE_SECONDS[0], DvrSettings.cycleSeconds(7));
+    }
+
+    // --- cycling the setting ---------------------------------------------
+
+    @Test
+    public void segmentAndCycleMoveTogether() {
+        DvrSettings.cycle(ctx, DvrSettings.SEGMENT);   // 1 -> 3
+        DvrSettings s = DvrSettings.load(ctx);
+        assertEquals(3, s.segmentMinutes);
+        assertEquals(300, DvrSettings.cycleSeconds(s.segmentMinutes));
+
+        DvrSettings.cycle(ctx, DvrSettings.SEGMENT);   // 3 -> 5
+        s = DvrSettings.load(ctx);
+        assertEquals(5, s.segmentMinutes);
+        assertEquals(600, DvrSettings.cycleSeconds(s.segmentMinutes));
+    }
+
+    @Test
+    public void segmentCycleWrapsBackToTheStart() {
+        for (int i = 0; i < DvrSettings.SEGMENT_MINUTES.length; i++) {
+            DvrSettings.cycle(ctx, DvrSettings.SEGMENT);
+        }
+        assertEquals(DvrSettings.SEGMENT_MINUTES[0], DvrSettings.load(ctx).segmentMinutes);
+    }
+
+    @Test
+    public void persistedCycleMatchesTheSegment() {
+        DvrSettings.cycle(ctx, DvrSettings.SEGMENT);
+        DvrSettings s = DvrSettings.load(ctx);
+        assertEquals(DvrSettings.cycleSeconds(s.segmentMinutes),
+                DvrSettings.prefs(ctx).getInt("dvr_cycle_s", -1));
+    }
+
+    // --- indexOf, the helper the pairing leans on ------------------------
+
+    @Test
+    public void indexOfFindsEachOption() {
+        assertEquals(0, DvrSettings.indexOf(DvrSettings.SEGMENT_MINUTES, 1));
+        assertEquals(2, DvrSettings.indexOf(DvrSettings.SEGMENT_MINUTES, 5));
+        assertEquals(-1, DvrSettings.indexOf(DvrSettings.SEGMENT_MINUTES, 4));
+    }
+}
