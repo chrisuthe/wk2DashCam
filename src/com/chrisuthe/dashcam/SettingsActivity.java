@@ -1,0 +1,208 @@
+package com.chrisuthe.dashcam;
+
+import android.app.Activity;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.os.Bundle;
+import android.provider.Settings;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.util.Locale;
+
+/**
+ * Full settings screen. Each row shows its setting name, current value, and cycles to
+ * the next option on tap. To add a setting: put it in DvrSettings (key + option list),
+ * append it to ROWS here, and add its caption + value format to the two helpers below.
+ * Values re-read from prefs on every resume, so any future change source stays visible.
+ */
+public class SettingsActivity extends Activity {
+
+    /** Sentinel row that runs an action instead of cycling a setting. */
+    private static final int ACTION_TEST_OVERLAY = 100;
+
+    /** One entry per setting, in display order. */
+    private static final int[] ROWS = {
+            DvrSettings.SEGMENT,
+            DvrSettings.CODEC,
+            DvrSettings.STORAGE,
+            DvrSettings.QUOTA,
+            DvrSettings.AUTOSTART,
+            DvrSettings.REVERSE,
+            DvrSettings.REVERSE_LAYOUT,
+            DvrSettings.REVERSE_HOLD,
+            ACTION_TEST_OVERLAY,
+    };
+
+    private final LinearLayout rowsContainer = new LinearLayout(this);
+    private final TextView[] rowValues = new TextView[ROWS.length];
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.parseColor("#0A0C0F"));
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setBackgroundColor(Color.parseColor("#161A20"));
+        header.setPadding(20, 14, 20, 14);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView title = new TextView(this);
+        title.setTextColor(Color.parseColor("#E6EDF3"));
+        title.setTextSize(15);
+        title.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        title.setText("SETTINGS");
+        header.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button btnDone = makeBarButton("DONE");
+        btnDone.setOnClickListener(v -> finish());
+        header.addView(btnDone);
+
+        root.addView(header, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        ScrollView scroll = new ScrollView(this);
+        rowsContainer.setOrientation(LinearLayout.VERTICAL);
+        rowsContainer.setPadding(8, 8, 8, 8);
+        scroll.addView(rowsContainer);
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        setContentView(root);
+        buildRows();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        refreshValues();
+    }
+
+    private void buildRows() {
+        for (int i = 0; i < ROWS.length; i++) {
+            if (i > 0) {
+                View divider = new View(this);
+                divider.setBackgroundColor(Color.parseColor("#20262E"));
+                rowsContainer.addView(divider, new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, 1));
+            }
+            final int index = i;
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setPadding(16, 22, 16, 22);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+
+            TextView name = new TextView(this);
+            name.setTextColor(Color.parseColor("#9AA3AE"));
+            name.setTextSize(14);
+            name.setTypeface(Typeface.MONOSPACE);
+            name.setText(rowCaption(ROWS[i]));
+            row.addView(name, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView value = new TextView(this);
+            value.setTextColor(Color.parseColor("#E6EDF3"));
+            value.setTextSize(14);
+            value.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+            row.addView(value, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            rowValues[i] = value;
+
+            row.setOnClickListener(v -> onRowClicked(index));
+            rowsContainer.addView(row, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        }
+    }
+
+    private void onRowClicked(int index) {
+        int row = ROWS[index];
+        if (row == ACTION_TEST_OVERLAY) {
+            MainActivity.testOverlay(this);
+            return;
+        }
+        DvrSettings.cycle(this, row);
+        if (row == DvrSettings.REVERSE && !Settings.canDrawOverlays(this)) {
+            Toast.makeText(this, "Grant draw-over-apps permission to use the reverse overlay",
+                    Toast.LENGTH_LONG).show();
+        }
+        refreshValues();
+    }
+
+    /** Re-reads every setting from prefs so the page always reflects the stored state. */
+    private void refreshValues() {
+        DvrSettings s = DvrSettings.load(this);
+        for (int i = 0; i < ROWS.length; i++) {
+            switch (ROWS[i]) {
+                case DvrSettings.SEGMENT:
+                    rowValues[i].setText(String.format(Locale.US, "%d min", s.segmentMinutes));
+                    break;
+                case DvrSettings.CODEC:
+                    rowValues[i].setText(s.hevc ? "H.265 (HEVC)" : "H.264");
+                    break;
+                case DvrSettings.STORAGE:
+                    rowValues[i].setText(s.storageLabel(this));
+                    break;
+                case DvrSettings.QUOTA:
+                    rowValues[i].setText(String.format(Locale.US, "%d GB", s.quotaGb));
+                    break;
+                case DvrSettings.AUTOSTART:
+                    rowValues[i].setText(s.autostart ? "ON" : "OFF");
+                    break;
+                case DvrSettings.REVERSE:
+                    rowValues[i].setText(s.reverseOverlay ? "ON" : "OFF");
+                    break;
+                case DvrSettings.REVERSE_LAYOUT:
+                    rowValues[i].setText(ReverseOverlay.LAYOUT_NAMES[s.reverseLayout]);
+                    break;
+                case DvrSettings.REVERSE_HOLD:
+                    rowValues[i].setText(String.format(Locale.US, "%d s", s.reverseHoldSeconds));
+                    break;
+                case ACTION_TEST_OVERLAY:
+                    rowValues[i].setText("›");
+                    break;
+                default:
+                    break;
+            }
+        }
+    }
+
+    private static String rowCaption(int row) {
+        switch (row) {
+            case DvrSettings.SEGMENT: return "Segment length";
+            case DvrSettings.CODEC: return "Codec";
+            case DvrSettings.STORAGE: return "Storage";
+            case DvrSettings.QUOTA: return "Loop quota";
+            case DvrSettings.AUTOSTART: return "Record on boot";
+            case DvrSettings.REVERSE: return "Reverse overlay";
+            case DvrSettings.REVERSE_LAYOUT: return "Reverse layout";
+            case DvrSettings.REVERSE_HOLD: return "Hold after reverse";
+            case ACTION_TEST_OVERLAY: return "Show overlay now (test)";
+            default: return "";
+        }
+    }
+
+    private Button makeBarButton(String label) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setTextColor(Color.WHITE);
+        b.setBackgroundColor(Color.parseColor("#252C37"));
+        b.setTextSize(13);
+        b.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(12, 0, 0, 0);
+        b.setLayoutParams(lp);
+        b.setPadding(20, 10, 20, 10);
+        return b;
+    }
+}

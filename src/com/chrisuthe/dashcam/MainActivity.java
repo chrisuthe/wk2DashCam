@@ -33,7 +33,6 @@ import java.util.Map;
 public class MainActivity extends Activity implements CameraSlotView.SlotListener {
     private static final String TAG = "WK2Dashcam";
     private static final int REQ_CAMERA = 1001;
-    private static final int TEST_OVERLAY = 8;
 
     private CameraManager cameraManager;
     private DashcamService service;
@@ -144,8 +143,9 @@ public class MainActivity extends Activity implements CameraSlotView.SlotListene
         btnLock.setOnClickListener(v -> lockClip());
         dvrBar.addView(btnLock);
 
-        Button btnDvr = makeBarButton("DVR SETUP");
-        btnDvr.setOnClickListener(v -> showDvrSettings());
+        Button btnDvr = makeBarButton("SETTINGS");
+        btnDvr.setOnClickListener(v ->
+                startActivity(new Intent(this, SettingsActivity.class)));
         dvrBar.addView(btnDvr);
 
         root.addView(dvrBar, new LinearLayout.LayoutParams(
@@ -319,46 +319,16 @@ public class MainActivity extends Activity implements CameraSlotView.SlotListene
             + s.segmentMinutes + " min " + (s.hevc ? "H.265" : "H.264") + " · " + s.quotaGb + " GB loop");
     }
 
-    /** Sends the user to the system screen that grants draw-over-apps. */
-    private boolean ensureOverlayPermission() {
-        if (Settings.canDrawOverlays(this)) return true;
-        Toast.makeText(this, "Allow display over other apps for the overlay", Toast.LENGTH_LONG).show();
-        startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-            Uri.parse("package:" + getPackageName())));
-        return false;
-    }
-
-    private void testOverlay() {
-        if (service == null || !ensureOverlayPermission()) return;
-        service.showOverlay(DvrSettings.load(this).reverseLayout);
-    }
-
-    private void showDvrSettings() {
-        DvrSettings s = DvrSettings.load(this);
-        String[] items = new String[9];
-        items[DvrSettings.SEGMENT] = "Segment length: " + s.segmentMinutes + " min";
-        items[DvrSettings.CODEC] = "Codec: " + (s.hevc ? "H.265 (HEVC)" : "H.264");
-        items[DvrSettings.STORAGE] = "Storage: " + s.storageLabel(this);
-        items[DvrSettings.QUOTA] = "Loop quota: " + s.quotaGb + " GB";
-        items[DvrSettings.AUTOSTART] = "Record on boot: " + (s.autostart ? "ON" : "OFF");
-        items[DvrSettings.REVERSE] = "Reverse overlay: " + (s.reverseOverlay ? "ON" : "OFF");
-        items[DvrSettings.REVERSE_LAYOUT] = "Reverse layout: " + ReverseOverlay.LAYOUT_NAMES[s.reverseLayout];
-        items[DvrSettings.REVERSE_HOLD] = "Hold after reverse: " + s.reverseHoldSeconds + " s";
-        items[TEST_OVERLAY] = "Show overlay now (test)";
-        new AlertDialog.Builder(this)
-            .setTitle("Setup (DVR changes apply on next REC)")
-            .setItems(items, (d, which) -> {
-                if (which == TEST_OVERLAY) {
-                    testOverlay();
-                    return;
-                }
-                DvrSettings.cycle(this, which);
-                if (which == DvrSettings.REVERSE) ensureOverlayPermission();
-                showDvrSettings();
-            })
-            .setPositiveButton("Done", (d, w) ->
-                renderDvrState(service != null && service.isRecording()))
-            .show();
+    /** Shared with SettingsActivity so both entry points behave identically. */
+    static void testOverlay(Context ctx) {
+        if (!Settings.canDrawOverlays(ctx)) {
+            Toast.makeText(ctx, "Allow display over other apps for the overlay", Toast.LENGTH_LONG).show();
+            ctx.startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:" + ctx.getPackageName())));
+            return;
+        }
+        ctx.startForegroundService(new Intent(ctx, DashcamService.class)
+                .setAction(DashcamService.ACTION_START));
     }
 
     @Override
