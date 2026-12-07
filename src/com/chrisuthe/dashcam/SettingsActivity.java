@@ -40,13 +40,14 @@ public class SettingsActivity extends Activity {
             ACTION_TEST_OVERLAY,
     };
 
-    private final LinearLayout rowsContainer = new LinearLayout(this);
+    private LinearLayout rowsContainer;
     private final TextView[] rowValues = new TextView[ROWS.length];
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        rowsContainer = new LinearLayout(this);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
