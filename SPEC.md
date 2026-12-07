@@ -23,7 +23,7 @@ Target platform: Rooted FYT UIS7870SC (`uis7870sc_2h10_nosec`, Android 13, Magis
 
 - **Zero-Drop Pipeline:** Dual-surface Camera2 sessions (or EGL surface tee) per camera so opening live view or shifting into Reverse **never** restarts a camera or drops DVR frames.
 - **Reverse-Gear Overlay (`SYSTEM_ALERT_WINDOW`):**
-  - Triggered via **`SyuBridge`** (`com.chrisuthe.syubridge` inside `com.syu.ms`), which suppresses the stock FYT reverse UI so it never steals Camera ID `"12"`, and forwards Reverse ON/OFF events (and CANbus `0x4D` steering angle).
+  - Triggered via **[`SyuBridge`](https://github.com/chrisuthe/fyt-vendor-dsp/tree/main/syubridge)** (`com.chrisuthe.syubridge` inside `com.syu.ms`), which suppresses the stock FYT reverse UI so it never steals Camera ID `"12"`, and forwards Reverse ON/OFF events (and CANbus `0x4D` steering angle).
   - **Configurable Reverse Layouts:** Rear full-screen, Rear + Left/Right split, or 2×2 Quad view, plus optional post-reverse hold timer (e.g. 3–5s after leaving Reverse).
   - **Guidelines:** Optional dynamic steering-angle guidelines overlay, toggleable off for cameras with factory baked-in guidelines (WK2 ParkView).
 - **Anytime Live View (Any Speed):** One-tap launcher icon / floating toggle / intent to display Rear, Front, or Multi-Cam view anytime while driving.
@@ -31,7 +31,7 @@ Target platform: Rooted FYT UIS7870SC (`uis7870sc_2h10_nosec`, Android 13, Magis
 
 ## 4. Clip Review & System Hygiene
 
-- **On-Device + Home Wi-Fi Access:** Simple in-app clip browser plus a lightweight local HTTP server (active on home Wi-Fi `10.0.0.0/22`) for browsing and downloading clips from a laptop/phone without removing a USB drive.
+- **On-Device + Home Wi-Fi Access:** Simple in-app clip browser plus a lightweight local HTTP server (active on home Wi-Fi) for browsing and downloading clips from a laptop/phone without removing a USB drive.
 - **FYT Coexistence:**
   - Disable `com.syu.doublecamera` (`persist.syu.doublecamera2.AutoRecord`) so Camera ID `"12"` is uncontested.
   - Prevent USB UVC camera microphones from hijacking Android's default hands-free/voice-assistant mic routing.
