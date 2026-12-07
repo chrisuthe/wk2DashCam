@@ -3,6 +3,7 @@ package com.chrisuthe.dashcam;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
 import android.media.MediaFormat;
+import android.os.Bundle;
 import android.os.Handler;
 import android.util.Log;
 import android.util.Size;
@@ -14,7 +15,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 
 /** One camera's hardware encoder, cut into fixed-length fragmented MP4 segments at keyframes. */
-final class SegmentRecorder {
+final class SegmentRecorder implements SegmentClock.Member {
     private static final String TAG = "WK2Dashcam";
     // The hardware H.264 encoder's rated throughput stops at 1080p30; HEVC goes to 4K.
     private static final int MAX_AVC_PIXELS = 1920 * 1088;
@@ -25,6 +26,8 @@ final class SegmentRecorder {
 
     private final CameraInfoModel.Role role;
     private final ClipStore store;
+    private final TeslaCamStore tesla;
+    private final SegmentClock clock;
     private final Handler enc;
     private final FailureListener failureListener;
     private final long segmentUs;
@@ -47,12 +50,17 @@ final class SegmentRecorder {
     private long lastPtsUs;
     private boolean lockCurrent;
     private File lastClosed;
+    // TeslaCam layout: the shared stamp the open segment was started under.
+    private String stamp;
 
     /** displayAspect is the picture's real width over height, which for analog differs from the pixel grid. */
-    SegmentRecorder(CameraInfoModel.Role role, Size size, float displayAspect, int fps, DvrSettings settings, ClipStore store,
+    SegmentRecorder(CameraInfoModel.Role role, Size size, float displayAspect, int fps, RecordingSession session,
                     Handler enc, FailureListener failureListener) throws IOException {
+        DvrSettings settings = session.settings;
         this.role = role;
-        this.store = store;
+        this.store = session.store;
+        this.tesla = session.tesla;
+        this.clock = session.clock;
         this.enc = enc;
         this.failureListener = failureListener;
         this.segmentUs = settings.segmentMinutes * 60_000_000L;
@@ -77,6 +85,21 @@ final class SegmentRecorder {
             c = create(MediaFormat.MIMETYPE_VIDEO_AVC, size);
         }
         codec = c;
+        if (clock != null) enc.post(() -> {
+            if (!released) clock.join(this);
+        });
+    }
+
+    @Override
+    public void requestKeyframe() {
+        if (released) return;
+        try {
+            Bundle b = new Bundle();
+            b.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0);
+            codec.setParameters(b);
+        } catch (IllegalStateException e) {
+            Log.w(TAG, role.label + " keyframe request failed", e);
+        }
     }
 
     private MediaCodec create(String mime, Size size) throws IOException {
@@ -109,10 +132,10 @@ final class SegmentRecorder {
         return inputSurface;
     }
 
-    /** Protects the in-progress segment and the one before it. */
+    /** Protects the in-progress segment and the one before it. Plain layout only. */
     void lockCurrent() {
         enc.post(() -> {
-            if (released) return;
+            if (released || store == null) return;
             lockCurrent = true;
             if (lastClosed != null) {
                 store.lock(lastClosed);
@@ -127,6 +150,7 @@ final class SegmentRecorder {
             if (released) return;
             released = true;
             closeSegment();
+            if (clock != null) clock.leave(this);
             try {
                 codec.stop();
             } catch (RuntimeException ignored) {
@@ -170,19 +194,23 @@ final class SegmentRecorder {
         boolean key = (info.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0;
         long pts = info.presentationTimeUs;
 
-        boolean rotate;
-        if (writer == null) {
-            rotate = true;
-        } else if (pts <= lastPtsUs) {
-            // Timestamps went backwards; start a clean segment rather than a broken timeline.
-            rotate = true;
+        if (clock != null) {
+            if (!followClock(pts, key)) return;
         } else {
-            rotate = key && pts - segStartUs >= segmentUs;
-        }
-        if (rotate) {
-            if (!key) return;
-            closeSegment();
-            if (!openSegment(pts)) return;
+            boolean rotate;
+            if (writer == null) {
+                rotate = true;
+            } else if (pts <= lastPtsUs) {
+                // Timestamps went backwards; start a clean segment rather than a broken timeline.
+                rotate = true;
+            } else {
+                rotate = key && pts - segStartUs >= segmentUs;
+            }
+            if (rotate) {
+                if (!key) return;
+                closeSegment();
+                if (!openSegment(pts, null)) return;
+            }
         }
 
         try {
@@ -194,22 +222,49 @@ final class SegmentRecorder {
             // Storage pulled or full; the next keyframe starts a fresh segment.
             Log.e(TAG, role.label + " segment write failed", e);
             closeSegment();
+            if (clock != null) clock.sitOutRest(this);
         }
     }
 
-    private boolean openSegment(long pts) {
+    /**
+     * TeslaCam layout: every camera rotates at the shared clock's boundary, on the keyframe
+     * it requested there. Returns false if this frame has no segment to go into.
+     */
+    private boolean followClock(long pts, boolean key) {
+        String want = clock.stampFor(this);
+        if (writer != null && pts <= lastPtsUs) {
+            // A second file under this stamp would not parse, so wait for the next boundary.
+            closeSegment();
+            clock.sitOutRest(this);
+            return false;
+        }
+        if (want != null && want.equals(stamp)) return true;
+        // Until the keyframe arrives, frames still belong to the segment that is ending.
+        if (!key) return writer != null;
+        closeSegment();
+        if (want == null) return false;
+        if (!openSegment(pts, want)) {
+            clock.sitOutRest(this);
+            return false;
+        }
+        return true;
+    }
+
+    private boolean openSegment(long pts, String teslaStamp) {
         if (trackFormat == null) return false;
-        File f = store.newClip(role);
+        File f = tesla != null ? tesla.newRecording(teslaStamp, TeslaCamStore.camera(role)) : store.newClip(role);
         try {
             boolean hevc = MediaFormat.MIMETYPE_VIDEO_HEVC.equals(trackFormat.getString(MediaFormat.KEY_MIME));
             writer = new FragmentedMp4Writer(f, hevc, size.getWidth(), size.getHeight(), sarNum, sarDen, codecConfig());
             clipFile = f;
+            stamp = teslaStamp;
             samples = 0;
             segStartUs = pts;
             return true;
         } catch (IOException | RuntimeException e) {
             Log.e(TAG, role.label + " could not open segment " + f, e);
-            store.discard(f);
+            if (tesla != null) tesla.finish(f, false);
+            else store.discard(f);
             return false;
         }
     }
@@ -238,6 +293,12 @@ final class SegmentRecorder {
         writer = null;
         File clip = clipFile;
         clipFile = null;
+        stamp = null;
+        if (tesla != null) {
+            // Finalizing into TeslaCam/ and pruning happen on the store's own thread.
+            tesla.finish(clip, ok);
+            return;
+        }
         if (ok) {
             lastClosed = store.finish(clip, lockCurrent);
             Log.i(TAG, role.label + " closed " + lastClosed.getName() + (lockCurrent ? " (locked)" : ""));

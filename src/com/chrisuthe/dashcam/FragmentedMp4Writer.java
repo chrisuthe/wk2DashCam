@@ -16,9 +16,9 @@ import java.util.List;
  * Plain java.io only, so it can be exercised off-device.
  */
 final class FragmentedMp4Writer {
-    private static final int TIMESCALE = 90000;
+    static final int TIMESCALE = 90000;
     private static final int MAX_FRAGMENT_BYTES = 8 << 20;
-    private static final int[] UNITY_MATRIX = {0x00010000, 0, 0, 0, 0x00010000, 0, 0, 0, 0x40000000};
+    static final int[] UNITY_MATRIX = {0x00010000, 0, 0, 0, 0x00010000, 0, 0, 0, 0x40000000};
 
     private final FileOutputStream out;
     private final boolean hevc;
@@ -327,7 +327,7 @@ final class FragmentedMp4Writer {
         return box("moov", box("mvhd", mvhd.array()), trak, mvex);
     }
 
-    private static byte[] box(String type, byte[]... parts) {
+    static byte[] box(String type, byte[]... parts) {
         int n = 8;
         for (byte[] p : parts) n += p.length;
         ByteBuffer b = ByteBuffer.allocate(n);
@@ -336,11 +336,11 @@ final class FragmentedMp4Writer {
         return b.array();
     }
 
-    private static byte[] u32(int v) {
+    static byte[] u32(int v) {
         return ByteBuffer.allocate(4).putInt(v).array();
     }
 
-    private static byte[] ascii(String s) {
+    static byte[] ascii(String s) {
         return s.getBytes(StandardCharsets.US_ASCII);
     }
 }

@@ -46,8 +46,7 @@ final class CameraPipeline {
     private final Set<SurfaceTexture> previews = new LinkedHashSet<>();
     private final Set<SurfaceTexture> teePreviews = new LinkedHashSet<>();
     private boolean recordWanted;
-    private DvrSettings settings;
-    private ClipStore store;
+    private RecordingSession session;
 
     private CameraDevice device;
     private boolean opening;
@@ -124,11 +123,10 @@ final class CameraPipeline {
         });
     }
 
-    void setRecording(boolean on, DvrSettings settings, ClipStore store) {
+    void setRecording(boolean on, RecordingSession session) {
         cam.post(() -> {
             recordWanted = on;
-            this.settings = settings;
-            this.store = store;
+            this.session = session;
             encoderNotBefore = 0;
             reconcile();
         });
@@ -308,7 +306,7 @@ final class CameraPipeline {
     private void startRecorder() {
         try {
             final SegmentRecorder r = new SegmentRecorder(role, size,
-                external ? (float) size.getWidth() / size.getHeight() : 4f / 3f, frameRate, settings, store, enc,
+                external ? (float) size.getWidth() / size.getHeight() : 4f / 3f, frameRate, session, enc,
                 failed -> cam.post(() -> onRecorderFailed(failed)));
             recorder = r;
             tee.setEncoder(r.getInputSurface(), () -> cam.post(() -> onRecorderFailed(r)));

@@ -81,6 +81,9 @@ public class DashcamService extends Service {
     private UploadWorker uploader;
     // Read by the upload thread, which must not send a clip a recorder still has open.
     private volatile ClipStore store;
+    // Set instead of store while recording in the TeslaCam layout.
+    private TeslaCamStore tesla;
+    private Handler enc;
 
     private final CameraManager.AvailabilityCallback availCb = new CameraManager.AvailabilityCallback() {
         @Override
@@ -100,7 +103,7 @@ public class DashcamService extends Service {
         cam = new Handler(camThread.getLooper());
         encThread = new HandlerThread("WK2DashcamEnc");
         encThread.start();
-        Handler enc = new Handler(encThread.getLooper());
+        enc = new Handler(encThread.getLooper());
         for (CameraInfoModel.Role role : CameraInfoModel.Role.values()) {
             pipelines.put(role, new CameraPipeline(role, cameraManager, cam, enc));
         }
@@ -227,11 +230,24 @@ public class DashcamService extends Service {
             return false;
         }
         DvrSettings settings = DvrSettings.load(this);
-        store = new ClipStore(settings.storageDir(this), (long) settings.quotaGb << 30);
-        Log.i(TAG, "Recording to " + settings.storageDir(this));
+        long quota = (long) settings.quotaGb << 30;
+        RecordingSession session;
+        if (settings.teslaCam) {
+            store = null;
+            tesla = new TeslaCamStore(settings.storageDir(this), quota, DvrSettings.cycleClips(settings.segmentMinutes));
+            // Clips cut off by the last power loss are finished before this run's own.
+            tesla.recover();
+            session = new RecordingSession(settings, tesla,
+                SegmentClock.onHandler(enc, tesla, settings.segmentMinutes * 60_000L));
+        } else {
+            tesla = null;
+            store = new ClipStore(settings.storageDir(this), quota);
+            session = new RecordingSession(settings, store);
+        }
+        Log.i(TAG, "Recording to " + settings.storageDir(this) + (settings.teslaCam ? " (TeslaCam layout)" : ""));
         recording = true;
         DvrSettings.prefs(this).edit().putBoolean(PREF_RECORDING, true).apply();
-        for (CameraPipeline p : pipelines.values()) p.setRecording(true, settings, store);
+        for (CameraPipeline p : pipelines.values()) p.setRecording(true, session);
         updateForeground();
         notifyState();
         return true;
@@ -241,7 +257,7 @@ public class DashcamService extends Service {
         if (!recording) return;
         recording = false;
         DvrSettings.prefs(this).edit().putBoolean(PREF_RECORDING, false).apply();
-        for (CameraPipeline p : pipelines.values()) p.setRecording(false, null, null);
+        for (CameraPipeline p : pipelines.values()) p.setRecording(false, null);
         notifyState();
         updateForeground();
     }
@@ -335,6 +351,10 @@ public class DashcamService extends Service {
     }
 
     void lockClip() {
+        if (recording && tesla != null) {
+            tesla.lockEvent(System.currentTimeMillis(), TeslaCamStore.REASON_MANUAL, "0");
+            return;
+        }
         for (CameraPipeline p : pipelines.values()) p.lockClip();
     }
 

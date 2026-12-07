@@ -237,6 +237,121 @@ public class ClipUploaderTest {
         assertTrue(record.contains("loop/REAR_20260101_000100.mp4\t3"));
     }
 
+    // ------------------------------------------------------------------
+    // TeslaCam layout
+    // ------------------------------------------------------------------
+
+    private static final String DAY = "TeslaCam/RecentClips/2026-12-07/";
+    private static final String EVENT = "TeslaCam/SavedClips/2026-12-07_15-41-12/";
+
+    private List<String> puts() {
+        List<String> puts = new ArrayList<>();
+        for (String r : server.requests) {
+            if (r.startsWith("PUT /files/") && !puts.contains(r.substring(11))) puts.add(r.substring(11));
+        }
+        return puts;
+    }
+
+    @Test
+    public void teslaCamUploadsEventsFirstWithEventJsonLastThenRecentNewestFirst() throws IOException {
+        clip(DAY, "2026-12-07_15-37-00-front.mp4", "old", OLD);
+        clip(DAY, "2026-12-07_15-38-00-front.mp4", "new", OLD);
+        clip(EVENT, "event.json", "{}", OLD);
+        clip(EVENT, "2026-12-07_15-40-00-front.mp4", "f", OLD);
+        clip(EVENT, "2026-12-07_15-40-00-back.mp4", "b", OLD);
+        ClipUploader.Result r = uploader().passTeslaCam(true, gate);
+        assertEquals(4, r.uploaded);
+        assertEquals(List.of(
+            EVENT + "2026-12-07_15-40-00-front.mp4", EVENT + "2026-12-07_15-40-00-back.mp4", EVENT + "event.json",
+            DAY + "2026-12-07_15-38-00-front.mp4", DAY + "2026-12-07_15-37-00-front.mp4"), puts());
+        assertEquals("{}", stored(EVENT + "event.json"));
+        assertEquals("new", stored(DAY + "2026-12-07_15-38-00-front.mp4"));
+    }
+
+    /** No event.json means clips of the event are still recording, so the folder is not offered yet. */
+    @Test
+    public void teslaCamHoldsBackAnEventThatIsNotComplete() throws IOException {
+        clip(EVENT, "2026-12-07_15-40-00-front.mp4", "f", OLD);
+        assertEquals(0, uploader().passTeslaCam(true, gate).uploaded);
+        assertTrue(server.requests.isEmpty());
+        clip(EVENT, "event.json", "{}", OLD);
+        assertEquals(1, uploader().passTeslaCam(true, gate).uploaded);
+    }
+
+    @Test
+    public void teslaCamLockedOnlyModeLeavesRecentClipsAlone() throws IOException {
+        clip(DAY, "2026-12-07_15-37-00-front.mp4", "recent", OLD);
+        clip(EVENT, "event.json", "{}", OLD);
+        clip(EVENT, "2026-12-07_15-40-00-front.mp4", "f", OLD);
+        assertEquals(1, uploader().passTeslaCam(false, gate).uploaded);
+        assertNull(stored(DAY + "2026-12-07_15-37-00-front.mp4"));
+    }
+
+    @Test
+    public void teslaCamIgnoresFilesThatAreNotClips() throws IOException {
+        clip(DAY, "2026-12-07_15-37-00-cabin.mp4", "x", OLD);
+        clip(DAY, "notes.txt", "x", OLD);
+        clip("loop", "REAR_20260101_000000.mp4", "legacy", OLD);
+        assertEquals(0, uploader().passTeslaCam(true, gate).uploaded);
+        assertTrue(server.requests.isEmpty());
+    }
+
+    @Test
+    public void teslaCamFinishedFilesCostNoRequestsLater() throws IOException {
+        clip(DAY, "2026-12-07_15-37-00-front.mp4", "abc", OLD);
+        clip(EVENT, "event.json", "{}", OLD);
+        clip(EVENT, "2026-12-07_15-40-00-front.mp4", "f", OLD);
+        uploader().passTeslaCam(true, gate);
+        server.requests.clear();
+        assertEquals(0, uploader().passTeslaCam(true, gate).uploaded);
+        assertTrue(server.requests.toString(), server.requests.isEmpty());
+    }
+
+    @Test
+    public void teslaCamLockingUploadedClipsMovesThemOnTheServer() throws IOException {
+        File front = clip(DAY, "2026-12-07_15-40-00-front.mp4", "front", OLD);
+        File back = clip(DAY, "2026-12-07_15-40-00-back.mp4", "back", OLD);
+        uploader().passTeslaCam(true, gate);
+
+        // The lock moves both on the device and adds a clip the server never had.
+        new File(base, EVENT).mkdirs();
+        assertTrue(front.renameTo(new File(base, EVENT + front.getName())));
+        assertTrue(back.renameTo(new File(base, EVENT + back.getName())));
+        clip(EVENT, "2026-12-07_15-41-00-front.mp4", "later", OLD);
+        clip(EVENT, "event.json", "{}", OLD);
+        server.requests.clear();
+        uploader().passTeslaCam(true, gate);
+
+        assertEquals(1, server.count("POST /promote"));
+        assertEquals(List.of(EVENT + "2026-12-07_15-41-00-front.mp4", EVENT + "event.json"), puts());
+        assertEquals("front", stored(EVENT + "2026-12-07_15-40-00-front.mp4"));
+        assertEquals("back", stored(EVENT + "2026-12-07_15-40-00-back.mp4"));
+        assertNull(stored(DAY + "2026-12-07_15-40-00-front.mp4"));
+    }
+
+    /** The server pruned the recent copy before the lock reached it, so the clip is sent in full. */
+    @Test
+    public void teslaCamSendsAClipTheServerNoLongerHoldsForPromotion() throws IOException {
+        File front = clip(DAY, "2026-12-07_15-40-00-front.mp4", "front", OLD);
+        uploader().passTeslaCam(true, gate);
+        server.complete.clear();
+        new File(base, EVENT).mkdirs();
+        assertTrue(front.renameTo(new File(base, EVENT + front.getName())));
+        clip(EVENT, "event.json", "{}", OLD);
+        uploader().passTeslaCam(true, gate);
+        assertEquals("front", stored(EVENT + "2026-12-07_15-40-00-front.mp4"));
+    }
+
+    @Test
+    public void teslaCamCancelledPassReportsWhatIsLeft() throws IOException {
+        clip(DAY, "2026-12-07_15-37-00-front.mp4", "a", OLD);
+        clip(DAY, "2026-12-07_15-38-00-front.mp4", "b", OLD);
+        cancelled = true;
+        ClipUploader.Result r = uploader().passTeslaCam(true, gate);
+        assertEquals(0, r.uploaded);
+        assertEquals(2, r.pending);
+    }
+
     private static byte[] bytes(String s) {
         return s.getBytes(StandardCharsets.US_ASCII);
     }
@@ -291,15 +406,30 @@ public class ClipUploaderTest {
             requests.add(method + " " + path);
 
             int code;
+            String replyBody = "";
             Map<String, String> reply = new HashMap<>();
             if (!("Bearer " + TOKEN).equals(headers.get("authorization"))) {
                 code = 401;
+            } else if (method.equals("POST") && path.equals("/promote")) {
+                String json = new String(body, StandardCharsets.UTF_8);
+                java.util.regex.Matcher ev = java.util.regex.Pattern.compile("\"event\":\"([^\"]+)\"").matcher(json);
+                ev.find();
+                List<String> missing = new ArrayList<>();
+                java.util.regex.Matcher names = java.util.regex.Pattern.compile("\"([^\"]+\\.mp4)\"").matcher(json);
+                while (names.find()) {
+                    String name = names.group(1);
+                    byte[] recent = complete.remove("TeslaCam/RecentClips/" + name.substring(0, 10) + "/" + name);
+                    if (recent == null) missing.add("\"" + name + "\"");
+                    else complete.put("TeslaCam/SavedClips/" + ev.group(1) + "/" + name, recent);
+                }
+                replyBody = "{\"missing\": [" + String.join(", ", missing) + "]}";
+                code = 200;
             } else if (method.equals("POST") && path.startsWith("/promote/")) {
                 String name = path.substring("/promote/".length());
                 byte[] loop = complete.remove("loop/" + name);
                 if (loop != null) complete.put("locked/" + name, loop);
                 code = complete.containsKey("locked/" + name) ? 200 : 404;
-            } else if (path.startsWith("/clips/")) {
+            } else if (path.startsWith("/clips/") || path.startsWith("/files/")) {
                 String key = path.substring("/clips/".length());
                 if (method.equals("HEAD")) {
                     byte[] done = complete.get(key);
@@ -332,12 +462,13 @@ public class ClipUploaderTest {
                 code = 404;
             }
 
-            StringBuilder sb = new StringBuilder("HTTP/1.1 " + code + " X\r\nContent-Length: 0\r\nConnection: close\r\n");
+            StringBuilder sb = new StringBuilder("HTTP/1.1 " + code + " X\r\nContent-Length: " + replyBody.length()
+                + "\r\nConnection: close\r\n");
             for (Map.Entry<String, String> e : reply.entrySet()) {
                 sb.append(e.getKey()).append(": ").append(e.getValue()).append("\r\n");
             }
             OutputStream out = s.getOutputStream();
-            out.write(sb.append("\r\n").toString().getBytes(StandardCharsets.US_ASCII));
+            out.write(sb.append("\r\n").append(replyBody).toString().getBytes(StandardCharsets.US_ASCII));
             out.flush();
         }
     }

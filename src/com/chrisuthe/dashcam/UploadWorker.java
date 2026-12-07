@@ -82,8 +82,10 @@ final class UploadWorker {
             setStatus(s.uploadAnyNetwork ? "Waiting for a network" : "Waiting for an unmetered network");
         } else {
             try {
-                ClipUploader.Result r = new ClipUploader(s.uploadUrl, s.uploadToken, s.storageDir(ctx))
-                    .pass(s.uploadMode == DvrSettings.UPLOAD_ALL, gate);
+                ClipUploader up = new ClipUploader(s.uploadUrl, s.uploadToken, s.storageDir(ctx));
+                boolean all = s.uploadMode == DvrSettings.UPLOAD_ALL;
+                // Each layout uploads only its own clips; the other's stay where they are.
+                ClipUploader.Result r = s.teslaCam ? up.passTeslaCam(all, gate) : up.pass(all, gate);
                 backoffMs = IDLE_MS;
                 if (r.uploaded > 0) {
                     lastUpload = new SimpleDateFormat("HH:mm", Locale.US).format(new Date());

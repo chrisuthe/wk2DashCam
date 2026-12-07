@@ -116,6 +116,88 @@ class ClipServerTest(unittest.TestCase):
         self.assertEqual(["REAR_20260101_000200.mp4"], [c["name"] for c in listing["loop"]])
         self.assertEqual(1, len(listing["locked"]))
 
+    # --- TeslaCam tree ---
+
+    DAY = "/files/TeslaCam/RecentClips/2026-12-07/"
+    EVENT = "/files/TeslaCam/SavedClips/2026-12-07_15-41-12/"
+
+    def tree(self):
+        return [f["path"] for f in json.loads(self.request("GET", "/files")[1])]
+
+    def test_tree_upload_lands_at_its_path_only_when_complete(self):
+        path = self.DAY + "2026-12-07_15-37-00-front.mp4"
+        self.assertEqual(204, self.put(path, b"hello ", 0, 11).status)
+        self.assertEqual([], self.tree())
+        self.assertEqual("6", self.request("HEAD", path)[0].getheader("Upload-Offset"))
+        self.assertEqual(201, self.put(path, b"world", 6, 11).status)
+        self.assertEqual(["TeslaCam/RecentClips/2026-12-07/2026-12-07_15-37-00-front.mp4"], self.tree())
+        self.assertEqual(b"hello world", self.stored("TeslaCam/RecentClips/2026-12-07", "2026-12-07_15-37-00-front.mp4"))
+        self.assertEqual("11", self.request("HEAD", path)[0].getheader("Upload-Length"))
+
+    def test_tree_takes_event_files(self):
+        for name in ("2026-12-07_15-40-00-back.mp4", "event.json", "thumb.png"):
+            self.assertEqual(201, self.put(self.EVENT + name, b"x", 0, 1).status, name)
+        self.assertEqual(3, len(self.tree()))
+
+    def test_tree_refuses_paths_outside_the_layout(self):
+        bad = [
+            "/files/TeslaCam/RecentClips/2026-12-07/../../../escape.mp4",
+            "/files/TeslaCam/RecentClips/2026-12-08/2026-12-07_15-37-00-front.mp4",
+            "/files/TeslaCam/RecentClips/2026-12-07/2026-12-07_15-37-00-cabin.mp4",
+            "/files/TeslaCam/RecentClips/2026-12-07/2026-12-07_15-37-00-front_1.mp4",
+            "/files/TeslaCam/RecentClips/2026-12-07/event.json",
+            "/files/TeslaCam/RecentClips/2026-12-07_15-37-00-front.mp4",
+            "/files/TeslaCam/SavedClips/2026-12-07_15-41-12/notes.txt",
+            "/files/TeslaCam/SavedClips/event.json",
+            "/files/TeslaCam/SentryClips/2026-12-07_15-41-12/event.json",
+            "/files/loop/REAR_1.mp4",
+            "/files//etc/passwd",
+        ]
+        for path in bad:
+            self.assertEqual(404, self.put(path, b"x", 0, 1).status, path)
+        self.assertEqual([], self.tree())
+        self.assertEqual(401, self.put(self.DAY + "2026-12-07_15-37-00-front.mp4", b"x", 0, 1, token="wrong").status)
+
+    def promote(self, body, token=TOKEN):
+        resp, data = self.request("POST", "/promote", json.dumps(body).encode(), token=token)
+        return resp.status, (json.loads(data) if resp.status == 200 else None)
+
+    def test_promote_moves_recent_clips_into_the_event(self):
+        self.put(self.DAY + "2026-12-07_15-40-00-front.mp4", b"front", 0, 5)
+        self.put(self.DAY + "2026-12-07_15-40-00-back.mp4", b"back", 0, 4)
+        names = ["2026-12-07_15-40-00-front.mp4", "2026-12-07_15-40-00-back.mp4", "2026-12-07_15-41-00-front.mp4"]
+        status, reply = self.promote({"event": "2026-12-07_15-41-12", "files": names})
+        self.assertEqual(200, status)
+        self.assertEqual(["2026-12-07_15-41-00-front.mp4"], reply["missing"])
+        self.assertEqual(["TeslaCam/SavedClips/2026-12-07_15-41-12/2026-12-07_15-40-00-back.mp4",
+                          "TeslaCam/SavedClips/2026-12-07_15-41-12/2026-12-07_15-40-00-front.mp4"], self.tree())
+        self.assertEqual([], os.listdir(os.path.join(self.tmp.name, "TeslaCam", "RecentClips")))
+        # Asking again is harmless.
+        self.assertEqual(["2026-12-07_15-41-00-front.mp4"],
+                         self.promote({"event": "2026-12-07_15-41-12", "files": names})[1]["missing"])
+
+    def test_promote_refuses_bad_requests(self):
+        ok = "2026-12-07_15-40-00-front.mp4"
+        self.assertEqual(401, self.promote({"event": "2026-12-07_15-41-12", "files": [ok]}, token="wrong")[0])
+        self.assertEqual(400, self.promote({"event": "../x", "files": [ok]})[0])
+        self.assertEqual(400, self.promote({"event": "2026-12-07_15-41-12", "files": ["../../x.mp4"]})[0])
+        self.assertEqual(400, self.promote({"event": "2026-12-07_15-41-12"})[0])
+        self.assertEqual(400, self.request("POST", "/promote", b"not json")[0].status)
+
+    def test_recent_quota_drops_whole_segments_oldest_first_and_spares_events(self):
+        self.tearDown_server_only()
+        # Room for three 4-byte clips: the older two-camera segment has to go as a whole.
+        self.start(quota=12)
+        self.put(self.EVENT + "2026-12-07_15-30-00-front.mp4", b"x" * 9, 0, 9)
+        for minute in ("37", "38"):
+            for cam in ("front", "back"):
+                self.put(f"{self.DAY}2026-12-07_15-{minute}-00-{cam}.mp4", b"x" * 4, 0, 4)
+        self.put("/files/TeslaCam/RecentClips/2026-12-08/2026-12-08_00-00-00-front.mp4", b"x" * 4, 0, 4)
+        self.assertEqual(["TeslaCam/RecentClips/2026-12-07/2026-12-07_15-38-00-back.mp4",
+                          "TeslaCam/RecentClips/2026-12-07/2026-12-07_15-38-00-front.mp4",
+                          "TeslaCam/RecentClips/2026-12-08/2026-12-08_00-00-00-front.mp4",
+                          "TeslaCam/SavedClips/2026-12-07_15-41-12/2026-12-07_15-30-00-front.mp4"], self.tree())
+
     def tearDown_server_only(self):
         self.server.shutdown()
         self.server.server_close()
