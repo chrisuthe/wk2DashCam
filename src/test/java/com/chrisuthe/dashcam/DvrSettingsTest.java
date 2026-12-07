@@ -10,6 +10,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Config;
 
 /**
  * Covers the retention window and its pairing with the segment length.
@@ -18,6 +19,7 @@ import org.robolectric.RuntimeEnvironment;
  * would cut a clip mid-file, so every offered option has to divide evenly.
  */
 @RunWith(RobolectricTestRunner.class)
+@Config(sdk = 33)
 public class DvrSettingsTest {
 
     private Context ctx;

@@ -14,7 +14,7 @@ import org.robolectric.annotation.GraphicsMode;
 
 import java.util.TimeZone;
 
-/** Real text rendering, which needs API 26 or later, so the bitmap checks see actual pixels. */
+/** Real text rendering, so the bitmap checks see actual pixels. */
 @RunWith(RobolectricTestRunner.class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = 33)
