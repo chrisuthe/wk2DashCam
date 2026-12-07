@@ -12,8 +12,8 @@ import java.util.Locale;
 import java.util.TimeZone;
 
 /**
- * The text burned into a recording: what it says, how big it is and where it sits.
- * One instance belongs to one recorder and is used from that camera's GL thread.
+ * The text drawn over a camera's picture: what it says, how big it is and where it sits.
+ * An instance remembers what it last showed, so each surface drawn to gets its own copy().
  */
 final class VideoStamp {
     static final int BOTTOM_LEFT = 0, BOTTOM_RIGHT = 1, TOP_LEFT = 2, TOP_RIGHT = 3;
@@ -35,8 +35,8 @@ final class VideoStamp {
     private static final float STANDSTILL_MPS = 0.5f;
 
     final int position;
-    /** A pixel's width over its height; below 1 for the analog cameras, whose picture is shown wider than its grid. */
-    final float pixelAspect;
+    /** The picture's real width over height, which for the analog cameras differs from the pixel grid. 0 if unknown. */
+    final float displayAspect;
 
     private final SimpleDateFormat format = new SimpleDateFormat(PATTERN, Locale.US);
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -50,9 +50,9 @@ final class VideoStamp {
     private int shownSpeed = Integer.MIN_VALUE;
 
     /** speedUnit is one of SPEED_*; speed may be null, which reads as no signal. */
-    VideoStamp(int position, float pixelAspect, TimeZone zone, boolean showTime, int speedUnit, SpeedReader speed) {
+    VideoStamp(int position, float displayAspect, TimeZone zone, boolean showTime, int speedUnit, SpeedReader speed) {
         this.position = position;
-        this.pixelAspect = pixelAspect > 0 ? pixelAspect : 1f;
+        this.displayAspect = displayAspect > 0 ? displayAspect : 0f;
         this.showTime = showTime;
         this.speedUnit = speedUnit == SPEED_MPH || speedUnit == SPEED_KMH ? speedUnit : SPEED_OFF;
         this.speed = speed;
@@ -64,6 +64,19 @@ final class VideoStamp {
         outline.setColor(Color.BLACK);
         outline.setStyle(Paint.Style.STROKE);
         outline.setStrokeJoin(Paint.Join.ROUND);
+    }
+
+    VideoStamp copy() {
+        return new VideoStamp(position, displayAspect, format.getTimeZone(), showTime, speedUnit, speed);
+    }
+
+    /**
+     * A pixel's width over its height in a recording of this size: below 1 when the picture
+     * is played back wider than its grid, as on the analog cameras.
+     */
+    float recordedPixelAspect(int surfaceW, int surfaceH) {
+        if (displayAspect <= 0 || surfaceW <= 0 || surfaceH <= 0) return 1f;
+        return displayAspect * surfaceH / surfaceW;
     }
 
     String text(long wallMillis) {
@@ -137,9 +150,9 @@ final class VideoStamp {
      * space. The bitmap is widened by the pixel aspect so the text is not squeezed on playback,
      * and shrunk to fit if the picture is too narrow for it.
      */
-    float[] quad(int surfaceW, int surfaceH, int bitmapW, int bitmapH) {
+    float[] quad(int surfaceW, int surfaceH, int bitmapW, int bitmapH, float pixelAspect) {
         float margin = textPx(surfaceH) * 0.75f;
-        float w = bitmapW / pixelAspect;
+        float w = bitmapW / (pixelAspect > 0 ? pixelAspect : 1f);
         float h = bitmapH;
         float fit = Math.min(1f, Math.min((surfaceW - 2 * margin) / w, (surfaceH - 2 * margin) / h));
         w *= fit;

@@ -132,6 +132,8 @@ final class ReverseOverlay implements CameraSlotView.SlotListener {
     private CameraSlotView slot(CameraInfoModel.Role role) {
         CameraSlotView v = new CameraSlotView(service, role, this);
         v.hideBadge();
+        // Backing up wants the whole picture, guidelines included.
+        v.hideVideoOverlay();
         slots.add(v);
         return v;
     }

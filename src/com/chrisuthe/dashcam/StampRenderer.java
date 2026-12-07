@@ -29,6 +29,8 @@ final class StampRenderer {
         + "  gl_FragColor = texture2D(sTex, vTex);\n"
         + "}\n";
 
+    final int surfaceW;
+    final int surfaceH;
     private final VideoStamp stamp;
     private final Bitmap bitmap;
     private final FloatBuffer quad;
@@ -37,10 +39,13 @@ final class StampRenderer {
     private final int aTex;
     private final int texId;
 
-    StampRenderer(VideoStamp stamp, int surfaceW, int surfaceH) {
+    /** pixelAspect is a surface pixel's width over its height as it will be seen. */
+    StampRenderer(VideoStamp stamp, int surfaceW, int surfaceH, float pixelAspect) {
         this.stamp = stamp;
+        this.surfaceW = surfaceW;
+        this.surfaceH = surfaceH;
         bitmap = stamp.newBitmap(surfaceH);
-        float[] q = stamp.quad(surfaceW, surfaceH, bitmap.getWidth(), bitmap.getHeight());
+        float[] q = stamp.quad(surfaceW, surfaceH, bitmap.getWidth(), bitmap.getHeight(), pixelAspect);
         quad = ByteBuffer.allocateDirect(q.length * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
         quad.put(q).position(0);
 

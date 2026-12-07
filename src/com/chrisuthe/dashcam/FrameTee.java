@@ -83,9 +83,35 @@ final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
     private EGLConfig config;
     private EGLSurface idleSurface = EGL14.EGL_NO_SURFACE;
     private EGLSurface encoderEgl = EGL14.EGL_NO_SURFACE;
-    private final Map<SurfaceTexture, EGLSurface> previews = new LinkedHashMap<>();
+    private final Map<SurfaceTexture, Preview> previews = new LinkedHashMap<>();
     private Runnable onEncoderLost;
-    private StampRenderer stamp;
+    // What to draw over the picture, or null. Each surface gets its own renderer, at its own size.
+    private VideoStamp stampSpec;
+    private final StampSlot encoderStamp = new StampSlot(false);
+    private final int[] drawnSize = new int[2];
+
+    /** One surface's stamp renderer, built on its first frame and rebuilt if the surface changes size. */
+    private static final class StampSlot {
+        /** A preview is seen on the screen's square pixels; a recording may be played back stretched. */
+        final boolean onScreen;
+        StampRenderer renderer;
+        boolean failed;
+
+        StampSlot(boolean onScreen) {
+            this.onScreen = onScreen;
+        }
+    }
+
+    private static final class Preview {
+        final EGLSurface egl;
+        /** Null for a preview that shows the bare picture. */
+        final StampSlot stamp;
+
+        Preview(EGLSurface egl, boolean stamped) {
+            this.egl = egl;
+            this.stamp = stamped ? new StampSlot(true) : null;
+        }
+    }
     private int program;
     private int aPos;
     private int aTex;
@@ -185,43 +211,59 @@ final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
         return cameraSurface;
     }
 
-    /**
-     * onLost fires on the GL thread if the encoder surface stops accepting frames.
-     * videoStamp is burned into the recording only, never the previews; null for none.
-     */
-    void setEncoder(Surface surface, VideoStamp videoStamp, Runnable onLost) {
+    /** onLost fires on the GL thread if the encoder surface stops accepting frames. */
+    void setEncoder(Surface surface, Runnable onLost) {
         gl.post(() -> {
             if (released) return;
             destroyEncoder();
             encoderEgl = createWindowSurface(surface);
             if (encoderEgl == EGL14.EGL_NO_SURFACE) {
                 onLost.run();
-                return;
+            } else {
+                onEncoderLost = onLost;
             }
-            onEncoderLost = onLost;
-            if (videoStamp != null) startStamp(videoStamp);
         });
     }
 
-    private void startStamp(VideoStamp videoStamp) {
-        try {
-            if (!EGL14.eglMakeCurrent(display, encoderEgl, encoderEgl, context)) throw eglError("eglMakeCurrent");
-            int[] dim = new int[2];
-            EGL14.eglQuerySurface(display, encoderEgl, EGL14.EGL_WIDTH, dim, 0);
-            EGL14.eglQuerySurface(display, encoderEgl, EGL14.EGL_HEIGHT, dim, 1);
-            stamp = new StampRenderer(videoStamp, dim[0], dim[1]);
-        } catch (RuntimeException e) {
-            Log.w(TAG, name + " video overlay unavailable, recording without it", e);
-        }
+    /** Text to draw over the recording and over the previews that asked for it; null for none. */
+    void setStamp(VideoStamp spec) {
+        gl.post(() -> {
+            if (released) return;
+            makeIdleCurrent();
+            dropStamp(encoderStamp);
+            for (Preview p : previews.values()) dropStamp(p.stamp);
+            stampSpec = spec;
+        });
     }
 
-    /** A failing overlay must never cost footage, so it is dropped and the frame still goes out. */
-    private void drawStamp() {
+    /** Needs the context current. Also clears a past failure, so a new spec gets a fresh try. */
+    private static void dropStamp(StampSlot slot) {
+        if (slot == null) return;
+        if (slot.renderer != null) slot.renderer.release();
+        slot.renderer = null;
+        slot.failed = false;
+    }
+
+    /**
+     * Draws the stamp over the frame just drawn into the current surface. A failing stamp
+     * must never cost footage, so it is dropped for that surface and the frame still goes out.
+     */
+    private void drawStamp(StampSlot slot) {
+        if (stampSpec == null || slot == null || slot.failed) return;
         try {
-            stamp.draw(System.currentTimeMillis());
+            StampRenderer r = slot.renderer;
+            if (r == null || r.surfaceW != drawnSize[0] || r.surfaceH != drawnSize[1]) {
+                if (r != null) r.release();
+                slot.renderer = null;
+                if (drawnSize[0] <= 0 || drawnSize[1] <= 0) return;
+                r = slot.renderer = new StampRenderer(stampSpec.copy(), drawnSize[0], drawnSize[1],
+                    slot.onScreen ? 1f : stampSpec.recordedPixelAspect(drawnSize[0], drawnSize[1]));
+            }
+            r.draw(System.currentTimeMillis());
         } catch (RuntimeException e) {
-            Log.w(TAG, name + " video overlay failed, recording without it", e);
-            stamp = null;
+            Log.w(TAG, name + " video overlay failed, carrying on without it", e);
+            slot.renderer = null;
+            slot.failed = true;
         }
     }
 
@@ -235,12 +277,13 @@ final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
         }
     }
 
-    void addPreview(SurfaceTexture tex) {
+    /** stamped previews show the same overlay as the recording. */
+    void addPreview(SurfaceTexture tex, boolean stamped) {
         gl.post(() -> {
             if (released || previews.containsKey(tex)) return;
             EGLSurface s = createWindowSurface(tex);
             if (s == EGL14.EGL_NO_SURFACE) return;
-            previews.put(tex, s);
+            previews.put(tex, new Preview(s, stamped));
             // Interval 0 makes swaps non-blocking, so a stalled view can't hold up the encoder.
             EGL14.eglMakeCurrent(display, s, s, context);
             EGL14.eglSwapInterval(display, 0);
@@ -250,8 +293,8 @@ final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
     /** after runs once tex is no longer drawn into, so the caller may release it. */
     void removePreview(SurfaceTexture tex, Runnable after) {
         if (!gl.post(() -> {
-            EGLSurface s = previews.remove(tex);
-            if (s != null) destroySurface(s);
+            Preview p = previews.remove(tex);
+            if (p != null) destroyPreview(p);
             if (after != null) after.run();
         })) {
             if (after != null) after.run();
@@ -293,7 +336,7 @@ final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
             }
             if (encoderEgl != EGL14.EGL_NO_SURFACE) {
                 draw(encoderEgl);
-                if (stamp != null) drawStamp();
+                drawStamp(encoderStamp);
                 // Carry the sensor timestamp through so segment timing follows the camera clock.
                 EGLExt.eglPresentationTimeANDROID(display, encoderEgl, cameraTex.getTimestamp());
                 if (!EGL14.eglSwapBuffers(display, encoderEgl)) {
@@ -303,13 +346,14 @@ final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
                     if (lost != null) lost.run();
                 }
             }
-            for (Iterator<EGLSurface> it = previews.values().iterator(); it.hasNext(); ) {
-                EGLSurface s = it.next();
-                draw(s);
-                if (!EGL14.eglSwapBuffers(display, s)) {
+            for (Iterator<Preview> it = previews.values().iterator(); it.hasNext(); ) {
+                Preview p = it.next();
+                draw(p.egl);
+                drawStamp(p.stamp);
+                if (!EGL14.eglSwapBuffers(display, p.egl)) {
                     Log.w(TAG, name + " preview surface lost, EGL error 0x" + Integer.toHexString(EGL14.eglGetError()));
                     it.remove();
-                    destroySurface(s);
+                    destroyPreview(p);
                 }
             }
         } catch (RuntimeException e) {
@@ -370,7 +414,7 @@ final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
 
     private void draw(EGLSurface target) {
         if (!EGL14.eglMakeCurrent(display, target, target, context)) throw eglError("eglMakeCurrent");
-        int[] dim = new int[2];
+        int[] dim = drawnSize;
         EGL14.eglQuerySurface(display, target, EGL14.EGL_WIDTH, dim, 0);
         EGL14.eglQuerySurface(display, target, EGL14.EGL_HEIGHT, dim, 1);
         GLES20.glViewport(0, 0, dim[0], dim[1]);
@@ -406,17 +450,15 @@ final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
         onEncoderLost = null;
         if (encoderEgl == EGL14.EGL_NO_SURFACE) return;
         makeIdleCurrent();
-        if (stamp != null) {
-            stamp.release();
-            stamp = null;
-        }
+        dropStamp(encoderStamp);
         EGL14.eglDestroySurface(display, encoderEgl);
         encoderEgl = EGL14.EGL_NO_SURFACE;
     }
 
-    private void destroySurface(EGLSurface s) {
+    private void destroyPreview(Preview p) {
         makeIdleCurrent();
-        EGL14.eglDestroySurface(display, s);
+        dropStamp(p.stamp);
+        EGL14.eglDestroySurface(display, p.egl);
     }
 
     private void makeIdleCurrent() {
@@ -430,7 +472,7 @@ final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
         if (cameraTex != null) cameraTex.setOnFrameAvailableListener(null);
         if (context != EGL14.EGL_NO_CONTEXT) {
             destroyEncoder();
-            for (EGLSurface s : previews.values()) destroySurface(s);
+            for (Preview p : previews.values()) destroyPreview(p);
             previews.clear();
             if (program != 0) GLES20.glDeleteProgram(program);
             if (texId != 0) GLES20.glDeleteTextures(1, new int[]{texId}, 0);

@@ -19,6 +19,7 @@ final class SpeedSource implements LocationListener, VideoStamp.SpeedReader {
 
     private final Context ctx;
     private boolean listening;
+    private boolean warned;
     private volatile float lastMps = Float.NaN;
     private volatile long lastAtMs;
 
@@ -34,7 +35,9 @@ final class SpeedSource implements LocationListener, VideoStamp.SpeedReader {
     boolean start() {
         if (listening) return true;
         if (!permitted(ctx)) {
-            Log.w(TAG, "Speed overlay has no reading: location permission missing");
+            // start() is retried on every refresh until the permission turns up.
+            if (!warned) Log.w(TAG, "Speed overlay has no reading: location permission missing");
+            warned = true;
             return false;
         }
         try {
@@ -42,7 +45,8 @@ final class SpeedSource implements LocationListener, VideoStamp.SpeedReader {
             lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, this, Looper.getMainLooper());
             listening = true;
         } catch (RuntimeException e) {
-            Log.w(TAG, "Speed overlay has no reading: GPS unavailable", e);
+            if (!warned) Log.w(TAG, "Speed overlay has no reading: GPS unavailable", e);
+            warned = true;
         }
         return listening;
     }

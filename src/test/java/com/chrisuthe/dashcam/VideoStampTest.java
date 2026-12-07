@@ -1,5 +1,6 @@
 package com.chrisuthe.dashcam;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -23,8 +24,8 @@ public class VideoStampTest {
     // 2026-12-07 21:37:05 UTC
     private static final long WHEN = 1796679425000L;
 
-    private static VideoStamp stamp(int position, float pixelAspect) {
-        return new VideoStamp(position, pixelAspect, CHICAGO, true, VideoStamp.SPEED_OFF, null);
+    private static VideoStamp stamp(int position) {
+        return new VideoStamp(position, 4f / 3f, CHICAGO, true, VideoStamp.SPEED_OFF, null);
     }
 
     private static VideoStamp speedStamp(boolean time, int unit, float[] mps) {
@@ -33,16 +34,16 @@ public class VideoStampTest {
 
     @Test
     public void textIsLocalDateAndTime() {
-        assertEquals("2026-12-07 15:37:05", stamp(VideoStamp.BOTTOM_LEFT, 1f).text(WHEN));
+        assertEquals("2026-12-07 15:37:05", stamp(VideoStamp.BOTTOM_LEFT).text(WHEN));
         assertEquals("2026-12-07 21:37:05",
-            new VideoStamp(VideoStamp.BOTTOM_LEFT, 1f, TimeZone.getTimeZone("UTC"), true, VideoStamp.SPEED_OFF, null)
+            new VideoStamp(VideoStamp.BOTTOM_LEFT, 0f, TimeZone.getTimeZone("UTC"), true, VideoStamp.SPEED_OFF, null)
                 .text(WHEN));
     }
 
     @Test
     public void textFollowsDaylightSaving() {
         // 2026-07-01 12:00:00 UTC is 07:00 CDT.
-        assertEquals("2026-07-01 07:00:00", stamp(VideoStamp.BOTTOM_LEFT, 1f).text(1782907200000L));
+        assertEquals("2026-07-01 07:00:00", stamp(VideoStamp.BOTTOM_LEFT).text(1782907200000L));
     }
 
     @Test
@@ -56,7 +57,7 @@ public class VideoStampTest {
     public void everyCornerStaysInsideThePicture() {
         for (int pos = 0; pos < VideoStamp.POSITION_NAMES.length; pos++) {
             for (int[] dim : new int[][]{{1920, 1080}, {720, 480}, {3840, 2160}, {320, 240}}) {
-                float[] q = stamp(pos, 8f / 9f).quad(dim[0], dim[1], 500, 60);
+                float[] q = stamp(pos).quad(dim[0], dim[1], 500, 60, 8f / 9f);
                 for (int i = 0; i < q.length; i += 4) {
                     assertTrue("x " + q[i], q[i] > -1f && q[i] < 1f);
                     assertTrue("y " + q[i + 1], q[i + 1] > -1f && q[i + 1] < 1f);
@@ -67,8 +68,8 @@ public class VideoStampTest {
 
     @Test
     public void positionPicksTheCorner() {
-        float[] bl = stamp(VideoStamp.BOTTOM_LEFT, 1f).quad(1920, 1080, 500, 60);
-        float[] tr = stamp(VideoStamp.TOP_RIGHT, 1f).quad(1920, 1080, 500, 60);
+        float[] bl = stamp(VideoStamp.BOTTOM_LEFT).quad(1920, 1080, 500, 60, 1f);
+        float[] tr = stamp(VideoStamp.TOP_RIGHT).quad(1920, 1080, 500, 60, 1f);
         assertTrue(bl[4] < 0 && bl[1] < 0 && bl[9] < 0);
         assertTrue(tr[0] > 0 && tr[1] > 0 && tr[9] > 0);
         // Same margin from the left edge as from the right, and from the bottom as from the top.
@@ -78,7 +79,7 @@ public class VideoStampTest {
 
     @Test
     public void bitmapTopRowMapsToTheTopOfTheQuad() {
-        float[] q = stamp(VideoStamp.TOP_LEFT, 1f).quad(1920, 1080, 500, 60);
+        float[] q = stamp(VideoStamp.TOP_LEFT).quad(1920, 1080, 500, 60, 1f);
         // Strip order: bottom-left, bottom-right, top-left, top-right; v is 0 on the bitmap's first row.
         assertTrue(q[9] > q[1]);
         assertEquals(1f, q[3], 0);
@@ -89,7 +90,7 @@ public class VideoStampTest {
 
     @Test
     public void quadKeepsItsPixelSizeOnSquarePixels() {
-        float[] q = stamp(VideoStamp.BOTTOM_LEFT, 1f).quad(1920, 1080, 500, 60);
+        float[] q = stamp(VideoStamp.BOTTOM_LEFT).quad(1920, 1080, 500, 60, 1f);
         assertEquals(500f, (q[4] - q[0]) / 2f * 1920, 0.01);
         assertEquals(60f, (q[9] - q[1]) / 2f * 1080, 0.01);
     }
@@ -97,14 +98,14 @@ public class VideoStampTest {
     @Test
     public void narrowPixelsGetAWiderQuad() {
         // 720x480 shown at 4:3 has pixels 8/9 as wide as they are tall.
-        float[] q = stamp(VideoStamp.BOTTOM_LEFT, 8f / 9f).quad(720, 480, 240, 30);
+        float[] q = stamp(VideoStamp.BOTTOM_LEFT).quad(720, 480, 240, 30, 8f / 9f);
         assertEquals(270f, (q[4] - q[0]) / 2f * 720, 0.01);
         assertEquals(30f, (q[9] - q[1]) / 2f * 480, 0.01);
     }
 
     @Test
     public void oversizedBitmapShrinksToFitKeepingItsShape() {
-        float[] q = stamp(VideoStamp.BOTTOM_LEFT, 1f).quad(320, 240, 600, 60);
+        float[] q = stamp(VideoStamp.BOTTOM_LEFT).quad(320, 240, 600, 60, 1f);
         float w = (q[4] - q[0]) / 2f * 320;
         float h = (q[9] - q[1]) / 2f * 240;
         assertTrue(w <= 320 - 2 * 12f + 0.01);
@@ -112,15 +113,39 @@ public class VideoStampTest {
     }
 
     @Test
-    public void badPixelAspectFallsBackToSquare() {
-        assertEquals(1f, stamp(VideoStamp.BOTTOM_LEFT, 0f).pixelAspect, 0);
-        assertEquals(1f, stamp(VideoStamp.BOTTOM_LEFT, Float.NaN).pixelAspect, 0);
+    public void badPixelAspectIsTreatedAsSquare() {
+        float[] square = stamp(VideoStamp.BOTTOM_LEFT).quad(1920, 1080, 500, 60, 1f);
+        assertArrayEquals(square, stamp(VideoStamp.BOTTOM_LEFT).quad(1920, 1080, 500, 60, 0f), 0f);
+        assertArrayEquals(square, stamp(VideoStamp.BOTTOM_LEFT).quad(1920, 1080, 500, 60, Float.NaN), 0f);
+    }
+
+    @Test
+    public void recordedPixelAspectComesFromTheDisplayShape() {
+        VideoStamp analog = stamp(VideoStamp.BOTTOM_LEFT);
+        assertEquals(8f / 9f, analog.recordedPixelAspect(720, 480), 1e-6);
+        VideoStamp usb = new VideoStamp(0, 16f / 9f, CHICAGO, true, VideoStamp.SPEED_OFF, null);
+        assertEquals(1f, usb.recordedPixelAspect(1920, 1080), 1e-6);
+        VideoStamp unknown = new VideoStamp(0, Float.NaN, CHICAGO, true, VideoStamp.SPEED_OFF, null);
+        assertEquals(1f, unknown.recordedPixelAspect(720, 480), 0);
+    }
+
+    @Test
+    public void copyShowsTheSameButKeepsItsOwnMemory() {
+        float[] mps = {10f};
+        VideoStamp a = speedStamp(true, VideoStamp.SPEED_MPH, mps);
+        assertEquals("2026-12-07 15:37:05   22 mph", a.textIfChanged(WHEN));
+        VideoStamp b = a.copy();
+        // A second surface still needs its first paint, though the original has nothing new.
+        assertEquals("2026-12-07 15:37:05   22 mph", b.textIfChanged(WHEN));
+        assertNull(a.textIfChanged(WHEN));
+        assertEquals(a.position, b.position);
+        assertEquals(a.displayAspect, b.displayAspect, 0);
     }
 
     @Test
     public void paintedTextFitsInsideTheBitmap() {
         for (int height : new int[]{480, 1080, 2160}) {
-            VideoStamp s = stamp(VideoStamp.BOTTOM_LEFT, 1f);
+            VideoStamp s = stamp(VideoStamp.BOTTOM_LEFT);
             Bitmap b = s.newBitmap(height);
             // All eights is the widest, tallest string the format can produce.
             s.paint(b, "8888-88-88 88:88:88");
@@ -135,7 +160,7 @@ public class VideoStampTest {
 
     @Test
     public void paintReplacesThePreviousText() {
-        VideoStamp s = stamp(VideoStamp.BOTTOM_LEFT, 1f);
+        VideoStamp s = stamp(VideoStamp.BOTTOM_LEFT);
         Bitmap b = s.newBitmap(1080);
         s.paint(b, "8888-88-88 88:88:88");
         s.paint(b, "1");
@@ -145,7 +170,7 @@ public class VideoStampTest {
 
     @Test
     public void textIsWhiteWithADarkEdge() {
-        VideoStamp s = stamp(VideoStamp.BOTTOM_LEFT, 1f);
+        VideoStamp s = stamp(VideoStamp.BOTTOM_LEFT);
         Bitmap b = s.newBitmap(1080);
         s.paint(b, s.text(WHEN));
         boolean white = false;
@@ -233,7 +258,7 @@ public class VideoStampTest {
         s.paint(b, "8888-88-88 88:88:88  888 km/h");
         int[] box = inkBox(b);
         assertTrue(box[0] > 0 && box[2] < b.getWidth() - 1);
-        assertTrue(b.getWidth() > stamp(VideoStamp.BOTTOM_LEFT, 1f).newBitmap(1080).getWidth());
+        assertTrue(b.getWidth() > stamp(VideoStamp.BOTTOM_LEFT).newBitmap(1080).getWidth());
     }
 
     @Test

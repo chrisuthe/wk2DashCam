@@ -193,9 +193,6 @@ public class SettingsActivity extends Activity {
                 && DvrSettings.load(this).stampSpeed != VideoStamp.SPEED_OFF && !SpeedSource.permitted(this)) {
             // Speed comes from GPS. The value row shows whether this was granted.
             requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, REQ_LOCATION);
-        } else if (row == DvrSettings.STAMP_TIME || row == DvrSettings.STAMP_SPEED
-                || row == DvrSettings.STAMP_POSITION) {
-            Toast.makeText(this, "Applies the next time recording starts", Toast.LENGTH_SHORT).show();
         }
         if (row == DvrSettings.REVERSE && !Settings.canDrawOverlays(this)) {
             Toast.makeText(this, "Grant draw-over-apps permission to use the reverse overlay",
@@ -208,9 +205,9 @@ public class SettingsActivity extends Activity {
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         if (requestCode != REQ_LOCATION) return;
         refreshValues();
-        Toast.makeText(this, SpeedSource.permitted(this)
-                ? "Applies the next time recording starts"
-                : "Without location permission the speed shows as --", Toast.LENGTH_LONG).show();
+        if (!SpeedSource.permitted(this)) {
+            Toast.makeText(this, "Without location permission the speed shows as --", Toast.LENGTH_LONG).show();
+        }
     }
 
     private void editText(int row) {

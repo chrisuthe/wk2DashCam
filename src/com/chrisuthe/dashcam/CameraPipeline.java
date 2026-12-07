@@ -14,6 +14,7 @@ import android.util.Size;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -30,6 +31,8 @@ final class CameraPipeline {
     private static final long ENCODER_BACKOFF_MS = 5000;
     // The video decoder pads the left of its 720-wide analog picture with 20 black pixels.
     private static final float ANALOG_CROP_LEFT = 20f / 720f;
+    // The built-in inputs are standard-definition video, shown at 4:3 whatever their pixel grid.
+    private static final float ANALOG_DISPLAY_ASPECT = 4f / 3f;
 
     interface Listener {
         /** status is null while frames are flowing. */
@@ -46,6 +49,14 @@ final class CameraPipeline {
     // The activity and the reverse overlay can each show the same camera at once.
     private final Set<SurfaceTexture> previews = new LinkedHashSet<>();
     private final Set<SurfaceTexture> teePreviews = new LinkedHashSet<>();
+    // Previews that show the bare picture, as the reverse view does.
+    private final Set<SurfaceTexture> plainPreviews = new HashSet<>();
+    // The video overlay as last set: stampOn says whether there is one at all.
+    private boolean stampOn;
+    private boolean stampTime;
+    private int stampSpeed;
+    private int stampPosition;
+    private VideoStamp.SpeedReader stampSpeedReader;
     private boolean recordWanted;
     private RecordingSession session;
 
@@ -104,17 +115,49 @@ final class CameraPipeline {
         });
     }
 
-    void attachPreview(SurfaceTexture tex) {
+    /** stamped previews show the video overlay; the rest show the bare picture. */
+    void attachPreview(SurfaceTexture tex, boolean stamped) {
         cam.post(() -> {
+            if (!stamped) plainPreviews.add(tex);
             previews.add(tex);
             reconcile();
         });
+    }
+
+    /**
+     * What to draw over this camera's recording and stamped previews. Takes effect on the
+     * next frame, recording or not. speed may be null when the speed is not shown.
+     */
+    void setOverlay(DvrSettings s, VideoStamp.SpeedReader speed) {
+        cam.post(() -> {
+            boolean on = s.stampTime || s.stampSpeed != VideoStamp.SPEED_OFF;
+            // Called on every refresh; rebuilding the tee's textures is only worth it for a change.
+            if (on == stampOn && s.stampTime == stampTime && s.stampSpeed == stampSpeed
+                    && s.stampPosition == stampPosition && speed == stampSpeedReader) {
+                return;
+            }
+            stampOn = on;
+            stampTime = s.stampTime;
+            stampSpeed = s.stampSpeed;
+            stampPosition = s.stampPosition;
+            stampSpeedReader = speed;
+            if (tee != null) applyOverlay();
+        });
+    }
+
+    private void applyOverlay() {
+        float displayAspect = external ? (float) size.getWidth() / size.getHeight() : ANALOG_DISPLAY_ASPECT;
+        tee.setStamp(stampOn
+            ? new VideoStamp(stampPosition, displayAspect, TimeZone.getDefault(), stampTime, stampSpeed,
+                stampSpeedReader)
+            : null);
     }
 
     /** after runs once nothing draws into tex any more, so it is safe to release. */
     void detachPreview(SurfaceTexture tex, Runnable after) {
         cam.post(() -> {
             previews.remove(tex);
+            plainPreviews.remove(tex);
             if (tee != null && teePreviews.remove(tex)) {
                 tee.removePreview(tex, after);
             } else if (after != null) {
@@ -145,6 +188,7 @@ final class CameraPipeline {
         cameraId = null;
         recordWanted = false;
         previews.clear();
+        plainPreviews.clear();
         listeners.clear();
         closeDevice();
     }
@@ -180,7 +224,7 @@ final class CameraPipeline {
             return;
         }
         for (SurfaceTexture tex : previews) {
-            if (teePreviews.add(tex)) tee.addPreview(tex);
+            if (teePreviews.add(tex)) tee.addPreview(tex, !plainPreviews.contains(tex));
         }
         publish(status);
     }
@@ -225,6 +269,7 @@ final class CameraPipeline {
                             status = live ? null : "Camera off\nNo video from CAM " + targetId;
                             reconcile();
                         }));
+                        applyOverlay();
                         startSession(camera);
                     } catch (Throwable t) {
                         Log.e(TAG, role.label + " stream setup failed", t);
@@ -306,17 +351,11 @@ final class CameraPipeline {
 
     private void startRecorder() {
         try {
-            float gridAspect = (float) size.getWidth() / size.getHeight();
-            float displayAspect = external ? gridAspect : 4f / 3f;
-            final SegmentRecorder r = new SegmentRecorder(role, size, displayAspect, frameRate, session, enc,
+            final SegmentRecorder r = new SegmentRecorder(role, size,
+                external ? (float) size.getWidth() / size.getHeight() : ANALOG_DISPLAY_ASPECT, frameRate, session, enc,
                 failed -> cam.post(() -> onRecorderFailed(failed)));
             recorder = r;
-            DvrSettings s = session.settings;
-            VideoStamp stamp = s.stampTime || s.stampSpeed != VideoStamp.SPEED_OFF
-                ? new VideoStamp(s.stampPosition, displayAspect / gridAspect, TimeZone.getDefault(),
-                    s.stampTime, s.stampSpeed, session.speed)
-                : null;
-            tee.setEncoder(r.getInputSurface(), stamp, () -> cam.post(() -> onRecorderFailed(r)));
+            tee.setEncoder(r.getInputSurface(), () -> cam.post(() -> onRecorderFailed(r)));
         } catch (Throwable t) {
             Log.e(TAG, role.label + " encoder start failed", t);
             encoderNotBefore = SystemClock.uptimeMillis() + ENCODER_BACKOFF_MS;
