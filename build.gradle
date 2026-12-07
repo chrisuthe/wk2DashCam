@@ -40,7 +40,30 @@ android {
     }
 }
 
+// Robolectric fetches its Android runtime itself, at test time, and that download fails
+// now and then in CI. Resolving it here puts it in Gradle's cache with everything else.
+// Two configurations, because one would settle on a single version of the jar.
+configurations {
+    robolectricSdk { transitive = false }
+    robolectricNewestSdk { transitive = false }
+}
+def robolectricSdkDir = layout.buildDirectory.dir('robolectric-sdk')
+def copyRobolectricSdk = tasks.register('copyRobolectricSdk', Copy) {
+    from configurations.robolectricSdk, configurations.robolectricNewestSdk
+    into robolectricSdkDir
+}
+tasks.withType(Test).configureEach {
+    dependsOn copyRobolectricSdk
+    systemProperty 'robolectric.offline', 'true'
+    systemProperty 'robolectric.dependency.dir', robolectricSdkDir.get().asFile.absolutePath
+}
+
 dependencies {
+    // Android 13, as on the head unit. Robolectric tests name it with @Config(sdk = 33).
+    robolectricSdk 'org.robolectric:android-all-instrumented:13-robolectric-9030017-i7'
+    // Robolectric also loads the newest level it knows, whatever level a test runs at.
+    robolectricNewestSdk 'org.robolectric:android-all-instrumented:15-robolectric-12650502-i7'
+
     testImplementation 'junit:junit:4.13.2'
 
     // DvrSettings reads SharedPreferences, so its tests run under Robolectric.

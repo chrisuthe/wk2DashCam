@@ -10,6 +10,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Config;
 
 /**
  * Covers the retention window and its pairing with the segment length.
@@ -18,6 +19,7 @@ import org.robolectric.RuntimeEnvironment;
  * would cut a clip mid-file, so every offered option has to divide evenly.
  */
 @RunWith(RobolectricTestRunner.class)
+@Config(sdk = 33)
 public class DvrSettingsTest {
 
     private Context ctx;
@@ -156,5 +158,41 @@ public class DvrSettingsTest {
         assertEquals(0, DvrSettings.indexOf(DvrSettings.SEGMENT_MINUTES, 1));
         assertEquals(2, DvrSettings.indexOf(DvrSettings.SEGMENT_MINUTES, 5));
         assertEquals(-1, DvrSettings.indexOf(DvrSettings.SEGMENT_MINUTES, 4));
+    }
+
+    @Test
+    public void videoStampIsOffUntilTurnedOnAndWalksEveryCorner() {
+        DvrSettings.prefs(ctx).edit().remove("stamp_time").remove("stamp_position").apply();
+        assertTrue(!DvrSettings.load(ctx).stampTime);
+        assertEquals(VideoStamp.BOTTOM_LEFT, DvrSettings.load(ctx).stampPosition);
+
+        DvrSettings.cycle(ctx, DvrSettings.STAMP_TIME);
+        assertTrue(DvrSettings.load(ctx).stampTime);
+        for (int i = 1; i <= VideoStamp.POSITION_NAMES.length; i++) {
+            DvrSettings.cycle(ctx, DvrSettings.STAMP_POSITION);
+            assertEquals(i % VideoStamp.POSITION_NAMES.length, DvrSettings.load(ctx).stampPosition);
+        }
+    }
+
+    @Test
+    public void stampSpeedIsOffByDefaultAndWalksTheUnits() {
+        DvrSettings.prefs(ctx).edit().remove("stamp_speed").apply();
+        assertEquals(VideoStamp.SPEED_OFF, DvrSettings.load(ctx).stampSpeed);
+        DvrSettings.cycle(ctx, DvrSettings.STAMP_SPEED);
+        assertEquals(VideoStamp.SPEED_MPH, DvrSettings.load(ctx).stampSpeed);
+        DvrSettings.cycle(ctx, DvrSettings.STAMP_SPEED);
+        assertEquals(VideoStamp.SPEED_KMH, DvrSettings.load(ctx).stampSpeed);
+        DvrSettings.cycle(ctx, DvrSettings.STAMP_SPEED);
+        assertEquals(VideoStamp.SPEED_OFF, DvrSettings.load(ctx).stampSpeed);
+        DvrSettings.prefs(ctx).edit().putInt("stamp_speed", 7).apply();
+        assertEquals(VideoStamp.SPEED_OFF, DvrSettings.load(ctx).stampSpeed);
+        DvrSettings.prefs(ctx).edit().remove("stamp_speed").apply();
+    }
+
+    @Test
+    public void storedStampPositionOutOfRangeFallsBack() {
+        DvrSettings.prefs(ctx).edit().putInt("stamp_position", 9).apply();
+        assertEquals(VideoStamp.BOTTOM_LEFT, DvrSettings.load(ctx).stampPosition);
+        DvrSettings.prefs(ctx).edit().remove("stamp_position").apply();
     }
 }

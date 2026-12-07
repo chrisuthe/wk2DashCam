@@ -8,6 +8,7 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.hardware.camera2.CameraManager;
@@ -67,7 +68,15 @@ public class DashcamService extends Service {
         if (status == null) main.post(this::confirmReverseShown);
     };
 
+    // Held in a field: SharedPreferences keeps only a weak reference to its listeners.
+    private final SharedPreferences.OnSharedPreferenceChangeListener overlayPrefsListener = (sp, key) -> {
+        if (key != null && key.startsWith("stamp_")) applyOverlay(DvrSettings.load(this));
+    };
+
     private CameraManager cameraManager;
+    private SpeedSource speedSource;
+    /** GPS is running for the overlay, so the foreground service has to say it uses location. */
+    private boolean usingLocation;
     private HandlerThread camThread;
     private HandlerThread encThread;
     private Handler cam;
@@ -107,6 +116,9 @@ public class DashcamService extends Service {
         for (CameraInfoModel.Role role : CameraInfoModel.Role.values()) {
             pipelines.put(role, new CameraPipeline(role, cameraManager, cam, enc));
         }
+        speedSource = new SpeedSource(this);
+        applyOverlay(DvrSettings.load(this));
+        DvrSettings.prefs(this).registerOnSharedPreferenceChangeListener(overlayPrefsListener);
         overlay = new ReverseOverlay(this);
         cameraManager.registerAvailabilityCallback(availCb, cam);
         refreshAssignments();
@@ -180,6 +192,8 @@ public class DashcamService extends Service {
     public void onDestroy() {
         super.onDestroy();
         uploader.stop();
+        DvrSettings.prefs(this).unregisterOnSharedPreferenceChangeListener(overlayPrefsListener);
+        speedSource.stop();
         main.removeCallbacks(refreshTask);
         main.removeCallbacks(hideOverlayTask);
         main.removeCallbacks(regrantTask);
@@ -209,8 +223,28 @@ public class DashcamService extends Service {
         if (l != null) l.onDvrState(recording);
     }
 
+    /**
+     * Hands the video overlay settings to every camera, and runs GPS for as long as the
+     * speed is shown. The overlay is on the previews too, so this does not wait for recording.
+     */
+    private void applyOverlay(DvrSettings s) {
+        boolean wantSpeed = s.stampSpeed != VideoStamp.SPEED_OFF;
+        boolean hadLocation = usingLocation;
+        if (wantSpeed) {
+            usingLocation = speedSource.start();
+        } else {
+            speedSource.stop();
+            usingLocation = false;
+        }
+        for (CameraPipeline p : pipelines.values()) p.setOverlay(s, wantSpeed ? speedSource : null);
+        // The foreground service has to declare location before it can use it in the background.
+        if (recording && usingLocation != hadLocation) updateForeground();
+    }
+
     /** Pushes the saved role → camera mapping to the pipelines and retries any that are down. */
     void refreshAssignments() {
+        // Also picks up a location permission granted since the last look.
+        applyOverlay(DvrSettings.load(this));
         List<CameraInfoModel.CamEntry> available = CameraInfoModel.enumerate(cameraManager);
         for (CameraInfoModel.Role role : CameraInfoModel.Role.values()) {
             pipelines.get(role).setCameraId(CameraInfoModel.getAssignedCamera(this, role, available));
@@ -231,6 +265,7 @@ public class DashcamService extends Service {
         }
         DvrSettings settings = DvrSettings.load(this);
         long quota = (long) settings.quotaGb << 30;
+        applyOverlay(settings);
         RecordingSession session;
         if (settings.teslaCam) {
             store = null;
@@ -381,6 +416,17 @@ public class DashcamService extends Service {
             .addAction(new Notification.Action.Builder(null, "Stop", serviceIntent(2, ACTION_STOP)).build())
             .build();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (usingLocation) {
+                try {
+                    startForeground(NOTIFICATION_ID, n,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA | ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
+                    return;
+                } catch (RuntimeException e) {
+                    // The speed readout is not worth the recording; carry on with the camera alone.
+                    Log.w(TAG, "Location refused for the foreground service, speed overlay will show no reading", e);
+                    usingLocation = false;
+                }
+            }
             startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA);
         } else {
             startForeground(NOTIFICATION_ID, n);

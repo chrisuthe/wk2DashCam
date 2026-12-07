@@ -1,5 +1,6 @@
 package com.chrisuthe.dashcam;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.graphics.Color;
@@ -20,9 +21,10 @@ import android.widget.Toast;
 import java.util.Locale;
 
 /**
- * Full settings screen. Each row shows its setting name, current value, and cycles to
- * the next option on tap. To add a setting: put it in DvrSettings (key + option list),
- * append it to ROWS here, and add its caption + value format to the two helpers below.
+ * Full settings screen, grouped into areas. Each row shows its setting name, current value,
+ * and cycles to the next option on tap. To add a setting: put it in DvrSettings (key + option
+ * list), add it to its area in ROWS here, and add its caption + value format to the two
+ * helpers below.
  * Values re-read from prefs on every resume, so any future change source stays visible.
  */
 public class SettingsActivity extends Activity {
@@ -34,19 +36,32 @@ public class SettingsActivity extends Activity {
     private static final int TEXT_UPLOAD_TOKEN = 102;
     /** Read-only; tapping it re-reads the uploader's last report. */
     private static final int INFO_UPLOAD_STATUS = 103;
+    /** Area titles; anything from here up is a heading, not a setting. */
+    private static final int AREA_RECORDING = 200;
+    private static final int AREA_VIDEO_OVERLAY = 201;
+    private static final int AREA_REVERSE = 202;
+    private static final int AREA_UPLOAD = 203;
+    private static final int REQ_LOCATION = 1;
 
-    /** One entry per setting, in display order. */
+    /** One entry per row, in display order. */
     private static final int[] ROWS = {
+            AREA_RECORDING,
             DvrSettings.SEGMENT,
             DvrSettings.CODEC,
             DvrSettings.TESLACAM,
             DvrSettings.STORAGE,
             DvrSettings.QUOTA,
             DvrSettings.AUTOSTART,
+            AREA_VIDEO_OVERLAY,
+            DvrSettings.STAMP_TIME,
+            DvrSettings.STAMP_SPEED,
+            DvrSettings.STAMP_POSITION,
+            AREA_REVERSE,
             DvrSettings.REVERSE,
             DvrSettings.REVERSE_LAYOUT,
             DvrSettings.REVERSE_HOLD,
             ACTION_TEST_OVERLAY,
+            AREA_UPLOAD,
             DvrSettings.UPLOAD,
             DvrSettings.UPLOAD_NETWORK,
             TEXT_UPLOAD_URL,
@@ -106,7 +121,18 @@ public class SettingsActivity extends Activity {
 
     private void buildRows() {
         for (int i = 0; i < ROWS.length; i++) {
-            if (i > 0) {
+            if (ROWS[i] >= AREA_RECORDING) {
+                TextView area = new TextView(this);
+                area.setTextColor(Color.parseColor("#58A6FF"));
+                area.setTextSize(12);
+                area.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+                area.setText(rowCaption(ROWS[i]));
+                area.setPadding(16, i == 0 ? 14 : 34, 16, 10);
+                rowsContainer.addView(area, new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+                continue;
+            }
+            if (ROWS[i - 1] < AREA_RECORDING) {
                 View divider = new View(this);
                 divider.setBackgroundColor(Color.parseColor("#20262E"));
                 rowsContainer.addView(divider, new LinearLayout.LayoutParams(
@@ -163,11 +189,25 @@ public class SettingsActivity extends Activity {
                 Toast.makeText(this, "Applies the next time recording starts", Toast.LENGTH_SHORT).show();
             }
         }
+        if (row == DvrSettings.STAMP_SPEED
+                && DvrSettings.load(this).stampSpeed != VideoStamp.SPEED_OFF && !SpeedSource.permitted(this)) {
+            // Speed comes from GPS. The value row shows whether this was granted.
+            requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, REQ_LOCATION);
+        }
         if (row == DvrSettings.REVERSE && !Settings.canDrawOverlays(this)) {
             Toast.makeText(this, "Grant draw-over-apps permission to use the reverse overlay",
                     Toast.LENGTH_LONG).show();
         }
         refreshValues();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        if (requestCode != REQ_LOCATION) return;
+        refreshValues();
+        if (!SpeedSource.permitted(this)) {
+            Toast.makeText(this, "Without location permission the speed shows as --", Toast.LENGTH_LONG).show();
+        }
     }
 
     private void editText(int row) {
@@ -196,7 +236,19 @@ public class SettingsActivity extends Activity {
     private void refreshValues() {
         DvrSettings s = DvrSettings.load(this);
         for (int i = 0; i < ROWS.length; i++) {
+            if (rowValues[i] == null) continue;
             switch (ROWS[i]) {
+                case DvrSettings.STAMP_TIME:
+                    rowValues[i].setText(s.stampTime ? "ON" : "OFF");
+                    break;
+                case DvrSettings.STAMP_SPEED:
+                    rowValues[i].setText(VideoStamp.SPEED_NAMES[s.stampSpeed]
+                            + (s.stampSpeed != VideoStamp.SPEED_OFF && !SpeedSource.permitted(this)
+                                    ? " (no location permission)" : ""));
+                    break;
+                case DvrSettings.STAMP_POSITION:
+                    rowValues[i].setText(VideoStamp.POSITION_NAMES[s.stampPosition]);
+                    break;
                 case DvrSettings.SEGMENT:
                     // Show the window actually retained, which is rounded to whole clips.
                     rowValues[i].setText(String.format(Locale.US, "%d min / keep %s",
@@ -269,6 +321,13 @@ public class SettingsActivity extends Activity {
             case TEXT_UPLOAD_URL: return "Server URL";
             case TEXT_UPLOAD_TOKEN: return "Upload token";
             case INFO_UPLOAD_STATUS: return "Upload status";
+            case DvrSettings.STAMP_TIME: return "Date & time";
+            case DvrSettings.STAMP_SPEED: return "Speed (GPS)";
+            case DvrSettings.STAMP_POSITION: return "Position";
+            case AREA_RECORDING: return "RECORDING";
+            case AREA_VIDEO_OVERLAY: return "VIDEO OVERLAY";
+            case AREA_REVERSE: return "REVERSE VIEW";
+            case AREA_UPLOAD: return "UPLOAD";
             default: return "";
         }
     }

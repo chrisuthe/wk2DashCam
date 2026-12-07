@@ -30,6 +30,7 @@ public class CameraSlotView extends FrameLayout implements CameraPipeline.Listen
     // Handed back by unbindPipeline() but possibly still being drawn into.
     private SurfaceTexture detaching;
     private boolean releaseAfterDetach;
+    private boolean stamped = true;
 
     private String detail = "NONE";
     private boolean recording;
@@ -147,7 +148,7 @@ public class CameraSlotView extends FrameLayout implements CameraPipeline.Listen
         if (pipeline == null || surface == null || attached == surface) return;
         attached = surface;
         if (detaching == surface) detaching = null;
-        pipeline.attachPreview(surface);
+        pipeline.attachPreview(surface, stamped);
     }
 
     @Override
@@ -172,6 +173,11 @@ public class CameraSlotView extends FrameLayout implements CameraPipeline.Listen
     }
 
     /** For the reverse overlay, where the picture should be clean. */
+    /** Shows the bare picture, without the video overlay. Call before the view is attached. */
+    void hideVideoOverlay() {
+        stamped = false;
+    }
+
     void hideBadge() {
         headerBadge.setVisibility(GONE);
     }
