@@ -1,7 +1,10 @@
 package com.chrisuthe.dashcam;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Before;
@@ -138,7 +141,7 @@ public class TeslaCamStoreTest {
         record(store, 0);
         record(store, 1);
         List<File> current = open(store, 2);
-        assertTrue(store.lockEvent(t0 + 150_000, TeslaCamStore.REASON_MANUAL, "0", null));
+        assertNotNull(store.lockEvent(t0 + 150_000, TeslaCamStore.REASON_MANUAL, "0", null));
 
         String event = "TeslaCam/SavedClips/2026-12-07_15-39-30/";
         // The previous segment moves at once; the folder is not complete until the current one closes.
@@ -177,7 +180,7 @@ public class TeslaCamStoreTest {
 
     @Test
     public void lockWithNothingRecordedDoesNothing() {
-        assertFalse(store().lockEvent(t0, TeslaCamStore.REASON_MANUAL, "0", null));
+        assertNull(store().lockEvent(t0, TeslaCamStore.REASON_MANUAL, "0", null));
         assertTrue(tree().isEmpty());
     }
 
@@ -186,8 +189,8 @@ public class TeslaCamStoreTest {
         TeslaCamStore store = store();
         record(store, 0);
         open(store, 1);
-        assertTrue(store.lockEvent(t0 + 70_000, TeslaCamStore.REASON_MANUAL, "0", null));
-        assertFalse(store.lockEvent(t0 + 80_000, TeslaCamStore.REASON_MANUAL, "0", null));
+        assertNotNull(store.lockEvent(t0 + 70_000, TeslaCamStore.REASON_MANUAL, "0", null));
+        assertNull(store.lockEvent(t0 + 80_000, TeslaCamStore.REASON_MANUAL, "0", null));
         assertEquals(1, new File(base, "TeslaCam/SavedClips").list().length);
     }
 
@@ -290,5 +293,25 @@ public class TeslaCamStoreTest {
         String none = TeslaCamStore.eventJson(t0, TeslaCamStore.REASON_MANUAL, "0", null);
         assertFalse(none, none.contains("est_"));
         assertTrue(none.contains("\"city\": \"\",\n  \"reason\""));
+    }
+
+    @Test
+    public void thumbnailLandsInTheEventFolderWhole() throws IOException {
+        TeslaCamStore store = store();
+        record(store, 0);
+        open(store, 1);
+        File event = store.lockEvent(t0 + 70_000, TeslaCamStore.REASON_MANUAL, "0", null);
+        assertNotNull(event);
+        byte[] png = {(byte) 0x89, 'P', 'N', 'G', 1, 2, 3};
+        assertTrue(store.writeThumb(event, png));
+        assertArrayEquals(png, Files.readAllBytes(new File(event, "thumb.png").toPath()));
+        assertFalse(new File(event, "thumb.png.tmp").exists());
+    }
+
+    @Test
+    public void thumbnailForAVanishedEventIsDropped() {
+        File gone = new File(base, "TeslaCam/SavedClips/2026-12-07_15-41-12");
+        assertFalse(store().writeThumb(gone, new byte[]{1}));
+        assertFalse(gone.exists());
     }
 }

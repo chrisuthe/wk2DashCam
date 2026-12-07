@@ -6,6 +6,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.graphics.Bitmap;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -21,6 +22,8 @@ import android.os.Looper;
 import android.provider.Settings;
 import android.util.Log;
 
+import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -390,11 +393,39 @@ public class DashcamService extends Service {
         if (!bound) stopSelf();
     }
 
+    // As on a Tesla, the front camera's view, else the next camera with a picture.
+    private static final CameraInfoModel.Role[] THUMB_ORDER = {
+        CameraInfoModel.Role.FRONT, CameraInfoModel.Role.REAR, CameraInfoModel.Role.LEFT, CameraInfoModel.Role.RIGHT,
+    };
+    private static final int THUMB_WIDTH = 320;
+
+    /** Tries the cameras in THUMB_ORDER from index next until one gives a picture. */
+    private void saveThumb(TeslaCamStore store, File event, int next) {
+        if (next >= THUMB_ORDER.length) {
+            Log.i(TAG, "No camera picture for the thumbnail of " + event.getName());
+            return;
+        }
+        pipelines.get(THUMB_ORDER[next]).snapshot(THUMB_WIDTH, still -> {
+            if (still == null) {
+                saveThumb(store, event, next + 1);
+                return;
+            }
+            // PNG encoding takes a moment; keep it off the GL thread, which feeds the encoder.
+            enc.post(() -> {
+                ByteArrayOutputStream png = new ByteArrayOutputStream();
+                still.compress(Bitmap.CompressFormat.PNG, 100, png);
+                still.recycle();
+                store.writeThumb(event, png.toByteArray());
+            });
+        });
+    }
+
     void lockClip() {
         if (recording && tesla != null) {
-            tesla.lockEvent(System.currentTimeMillis(), TeslaCamStore.REASON_MANUAL, "0",
+            File event = tesla.lockEvent(System.currentTimeMillis(), TeslaCamStore.REASON_MANUAL, "0",
                 // The last fix within two minutes, which covers a short GPS dropout.
                 gps.fix(120_000));
+            if (event != null) saveThumb(tesla, event, 0);
             return;
         }
         for (CameraPipeline p : pipelines.values()) p.lockClip();

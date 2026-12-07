@@ -74,8 +74,9 @@ recording starts.
   so a power cut keeps it. When it closes it is rewritten as a standard MP4 and moved
   into the tree; a recording left behind by a power cut is finished on the next start.
 - **Lock clip** saves the previous and the current segment of every camera into one
-  event folder with an `event.json`. The folder gets its `event.json` once the current
-  segment has closed.
+  event folder with an `event.json` and a `thumb.png`. The thumbnail is a 320 px still of
+  the front camera at the moment of the lock, or of the next camera with a picture. The
+  folder gets its `event.json` once the current segment has closed.
 - The loop quota and the retention count delete whole segments, oldest first.
 - Use H.264. H.265 clips play in Sentry Studio and tesla_dashcam but not everywhere.
 - With **GPS data in clips** on, every H.264 frame carries the same drive data a Tesla
@@ -88,8 +89,8 @@ recording starts.
   starts.
 - A locked event's `event.json` gets `est_lat` and `est_lon` from the last GPS fix of the
   past two minutes, whenever there is one.
-- Not written yet: `thumb.png`. Tesla's readers only look in the first `mdat`, so the
-  drive data is only fully readable in the TeslaCam layout's finished clips.
+- Tesla's readers only look in the first `mdat`, so the drive data is only fully readable
+  in the TeslaCam layout's finished clips.
 
 The clip server mirrors the same tree under its `clips/TeslaCam` folder, so a viewer can
 be pointed at that folder read-only.
