@@ -12,7 +12,7 @@ final class DvrSettings {
     static final int SEGMENT = 0, CODEC = 1, STORAGE = 2, QUOTA = 3, AUTOSTART = 4;
     static final int REVERSE = 5, REVERSE_LAYOUT = 6, REVERSE_HOLD = 7;
     static final int UPLOAD = 8, UPLOAD_NETWORK = 9, TESLACAM = 10;
-    static final int STAMP_TIME = 11, STAMP_POSITION = 12, STAMP_SPEED = 13;
+    static final int STAMP_TIME = 11, STAMP_POSITION = 12, STAMP_SPEED = 13, DRIVE_DATA = 14;
 
     static final int UPLOAD_OFF = 0, UPLOAD_LOCKED = 1, UPLOAD_ALL = 2;
     static final String[] UPLOAD_NAMES = {"Off", "Locked clips", "All clips"};
@@ -34,6 +34,8 @@ final class DvrSettings {
     final boolean hevc;
     /** Record and upload in the folder layout and file format TeslaCam tools read. */
     final boolean teslaCam;
+    /** Write GPS speed, position and heading into each H.264 frame, as Tesla does. */
+    final boolean driveData;
     final int storageIndex;
     final int quotaGb;
     final boolean autostart;
@@ -54,6 +56,7 @@ final class DvrSettings {
         segmentMinutes = sp.getInt("dvr_segment_min", 1);
         hevc = sp.getBoolean("dvr_hevc", false);
         teslaCam = sp.getBoolean("dvr_teslacam", false);
+        driveData = sp.getBoolean("dvr_drive_data", false);
         storageIndex = sp.getInt("dvr_storage_index", 0);
         quotaGb = sp.getInt("dvr_quota_gb", 16);
         autostart = sp.getBoolean("dvr_autostart", false);
@@ -126,6 +129,7 @@ final class DvrSettings {
             }
             case CODEC: e.putBoolean("dvr_hevc", !s.hevc); break;
             case TESLACAM: e.putBoolean("dvr_teslacam", !s.teslaCam); break;
+            case DRIVE_DATA: e.putBoolean("dvr_drive_data", !s.driveData); break;
             case STORAGE: e.putInt("dvr_storage_index", (s.storageIndex + 1) % storageRoots(ctx).size()); break;
             case QUOTA: e.putInt("dvr_quota_gb", next(QUOTA_GB, s.quotaGb)); break;
             case AUTOSTART: e.putBoolean("dvr_autostart", !s.autostart); break;
@@ -152,6 +156,11 @@ final class DvrSettings {
 
     static void setUploadToken(Context ctx, String token) {
         prefs(ctx).edit().putString("upload_token", token.trim()).apply();
+    }
+
+    /** GPS is needed for the speed overlay and for drive data in clips. */
+    boolean wantsGps() {
+        return stampSpeed != VideoStamp.SPEED_OFF || driveData;
     }
 
     static int indexOf(int[] options, int current) {

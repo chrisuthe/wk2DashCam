@@ -261,14 +261,6 @@ public class VideoStampTest {
         assertTrue(b.getWidth() > stamp(VideoStamp.BOTTOM_LEFT).newBitmap(1080).getWidth());
     }
 
-    @Test
-    public void staleFixIsNoReading() {
-        assertEquals(12f, SpeedSource.reading(12f, 0), 0);
-        assertEquals(12f, SpeedSource.reading(12f, SpeedSource.STALE_MS), 0);
-        assertTrue(Float.isNaN(SpeedSource.reading(12f, SpeedSource.STALE_MS + 1)));
-        assertTrue(Float.isNaN(SpeedSource.reading(Float.NaN, 100)));
-    }
-
     /** left, top, right, bottom of the non-transparent pixels; right < left when there are none. */
     private static int[] inkBox(Bitmap b) {
         int[] box = {Integer.MAX_VALUE, Integer.MAX_VALUE, -1, -1};
