@@ -32,6 +32,7 @@ public class DashcamService extends Service {
     static final String ACTION_LOCK = "com.chrisuthe.dashcam.LOCK_CLIP";
     static final String ACTION_REVERSE_ON = "com.chrisuthe.dashcam.REVERSE_ON";
     static final String ACTION_REVERSE_OFF = "com.chrisuthe.dashcam.REVERSE_OFF";
+    static final String ACTION_SHOW_OVERLAY = "com.chrisuthe.dashcam.SHOW_OVERLAY";
     private static final String CHANNEL = "dvr";
     private static final int NOTIFICATION_ID = 1;
     private static final String PREF_RECORDING = "dvr_recording_wanted";
@@ -121,6 +122,15 @@ public class DashcamService extends Service {
             }
         } else if (ACTION_REVERSE_ON.equals(action)) {
             if (!setReverse(true)) {
+                try {
+                    goForeground();
+                } catch (RuntimeException ignored) {
+                }
+                updateForeground();
+            }
+        } else if (ACTION_SHOW_OVERLAY.equals(action)) {
+            main.removeCallbacks(hideOverlayTask);
+            if (!showOverlay(DvrSettings.load(this).reverseLayout)) {
                 try {
                     goForeground();
                 } catch (RuntimeException ignored) {
@@ -344,7 +354,7 @@ public class DashcamService extends Service {
             .addAction(new Notification.Action.Builder(null, "Lock clip", serviceIntent(1, ACTION_LOCK)).build())
             .addAction(new Notification.Action.Builder(null, "Stop", serviceIntent(2, ACTION_STOP)).build())
             .build();
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA);
         } else {
             startForeground(NOTIFICATION_ID, n);
