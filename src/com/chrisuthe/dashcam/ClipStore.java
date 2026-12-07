@@ -51,6 +51,10 @@ final class ClipStore {
         return dest;
     }
 
+    synchronized boolean isActive(File clip) {
+        return active.contains(clip);
+    }
+
     synchronized void discard(File clip) {
         active.remove(clip);
         clip.delete();

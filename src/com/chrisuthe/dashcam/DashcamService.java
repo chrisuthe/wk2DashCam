@@ -78,6 +78,9 @@ public class DashcamService extends Service {
     private boolean reverse;
     private boolean reverseConfirmed;
     private ReverseOverlay overlay;
+    private UploadWorker uploader;
+    // Read by the upload thread, which must not send a clip a recorder still has open.
+    private volatile ClipStore store;
 
     private final CameraManager.AvailabilityCallback availCb = new CameraManager.AvailabilityCallback() {
         @Override
@@ -104,6 +107,8 @@ public class DashcamService extends Service {
         overlay = new ReverseOverlay(this);
         cameraManager.registerAvailabilityCallback(availCb, cam);
         refreshAssignments();
+        uploader = new UploadWorker(this, () -> store);
+        uploader.start();
     }
 
     @Override
@@ -171,6 +176,7 @@ public class DashcamService extends Service {
     @Override
     public void onDestroy() {
         super.onDestroy();
+        uploader.stop();
         main.removeCallbacks(refreshTask);
         main.removeCallbacks(hideOverlayTask);
         main.removeCallbacks(regrantTask);
@@ -221,7 +227,7 @@ public class DashcamService extends Service {
             return false;
         }
         DvrSettings settings = DvrSettings.load(this);
-        ClipStore store = new ClipStore(settings.storageDir(this), (long) settings.quotaGb << 30);
+        store = new ClipStore(settings.storageDir(this), (long) settings.quotaGb << 30);
         Log.i(TAG, "Recording to " + settings.storageDir(this));
         recording = true;
         DvrSettings.prefs(this).edit().putBoolean(PREF_RECORDING, true).apply();
