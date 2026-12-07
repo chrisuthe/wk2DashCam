@@ -139,6 +139,16 @@ public class DvrSettingsTest {
                 DvrSettings.prefs(ctx).getInt("dvr_cycle_s", -1));
     }
 
+    @Test
+    public void teslaCamFormatIsOffUntilToggled() {
+        DvrSettings.prefs(ctx).edit().remove("dvr_teslacam").apply();
+        assertEquals(false, DvrSettings.load(ctx).teslaCam);
+        DvrSettings.cycle(ctx, DvrSettings.TESLACAM);
+        assertEquals(true, DvrSettings.load(ctx).teslaCam);
+        DvrSettings.cycle(ctx, DvrSettings.TESLACAM);
+        assertEquals(false, DvrSettings.load(ctx).teslaCam);
+    }
+
     // --- indexOf, the helper the pairing leans on ------------------------
 
     @Test

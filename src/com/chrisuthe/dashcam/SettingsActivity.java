@@ -39,6 +39,7 @@ public class SettingsActivity extends Activity {
     private static final int[] ROWS = {
             DvrSettings.SEGMENT,
             DvrSettings.CODEC,
+            DvrSettings.TESLACAM,
             DvrSettings.STORAGE,
             DvrSettings.QUOTA,
             DvrSettings.AUTOSTART,
@@ -153,6 +154,15 @@ public class SettingsActivity extends Activity {
             return;
         }
         DvrSettings.cycle(this, row);
+        if (row == DvrSettings.TESLACAM || row == DvrSettings.CODEC) {
+            DvrSettings now = DvrSettings.load(this);
+            if (now.teslaCam && now.hevc) {
+                Toast.makeText(this, "Some TeslaCam tools can't play H.265; H.264 works in all of them",
+                        Toast.LENGTH_LONG).show();
+            } else if (row == DvrSettings.TESLACAM) {
+                Toast.makeText(this, "Applies the next time recording starts", Toast.LENGTH_SHORT).show();
+            }
+        }
         if (row == DvrSettings.REVERSE && !Settings.canDrawOverlays(this)) {
             Toast.makeText(this, "Grant draw-over-apps permission to use the reverse overlay",
                     Toast.LENGTH_LONG).show();
@@ -196,6 +206,9 @@ public class SettingsActivity extends Activity {
                     break;
                 case DvrSettings.CODEC:
                     rowValues[i].setText(s.hevc ? "H.265 (HEVC)" : "H.264");
+                    break;
+                case DvrSettings.TESLACAM:
+                    rowValues[i].setText(s.teslaCam ? "ON" : "OFF");
                     break;
                 case DvrSettings.STORAGE:
                     rowValues[i].setText(s.storageLabel(this));
@@ -243,6 +256,7 @@ public class SettingsActivity extends Activity {
         switch (row) {
             case DvrSettings.SEGMENT: return "Segment / footage kept";
             case DvrSettings.CODEC: return "Codec";
+            case DvrSettings.TESLACAM: return "TeslaCam format";
             case DvrSettings.STORAGE: return "Storage";
             case DvrSettings.QUOTA: return "Loop quota";
             case DvrSettings.AUTOSTART: return "Record on boot";

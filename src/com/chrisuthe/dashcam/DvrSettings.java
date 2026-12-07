@@ -11,7 +11,7 @@ import java.util.List;
 final class DvrSettings {
     static final int SEGMENT = 0, CODEC = 1, STORAGE = 2, QUOTA = 3, AUTOSTART = 4;
     static final int REVERSE = 5, REVERSE_LAYOUT = 6, REVERSE_HOLD = 7;
-    static final int UPLOAD = 8, UPLOAD_NETWORK = 9;
+    static final int UPLOAD = 8, UPLOAD_NETWORK = 9, TESLACAM = 10;
 
     static final int UPLOAD_OFF = 0, UPLOAD_LOCKED = 1, UPLOAD_ALL = 2;
     static final String[] UPLOAD_NAMES = {"Off", "Locked clips", "All clips"};
@@ -31,6 +31,8 @@ final class DvrSettings {
 
     final int segmentMinutes;
     final boolean hevc;
+    /** Record and upload in the folder layout and file format TeslaCam tools read. */
+    final boolean teslaCam;
     final int storageIndex;
     final int quotaGb;
     final boolean autostart;
@@ -45,6 +47,7 @@ final class DvrSettings {
     private DvrSettings(SharedPreferences sp) {
         segmentMinutes = sp.getInt("dvr_segment_min", 1);
         hevc = sp.getBoolean("dvr_hevc", false);
+        teslaCam = sp.getBoolean("dvr_teslacam", false);
         storageIndex = sp.getInt("dvr_storage_index", 0);
         quotaGb = sp.getInt("dvr_quota_gb", 16);
         autostart = sp.getBoolean("dvr_autostart", false);
@@ -111,6 +114,7 @@ final class DvrSettings {
                 break;
             }
             case CODEC: e.putBoolean("dvr_hevc", !s.hevc); break;
+            case TESLACAM: e.putBoolean("dvr_teslacam", !s.teslaCam); break;
             case STORAGE: e.putInt("dvr_storage_index", (s.storageIndex + 1) % storageRoots(ctx).size()); break;
             case QUOTA: e.putInt("dvr_quota_gb", next(QUOTA_GB, s.quotaGb)); break;
             case AUTOSTART: e.putBoolean("dvr_autostart", !s.autostart); break;
