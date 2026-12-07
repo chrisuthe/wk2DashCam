@@ -93,3 +93,7 @@ The project also opens in Android Studio through the Gradle files.
   is 720x480.
 - The stock recorder `com.syu.doublecamera` holds camera `"12"` and outranks other
   apps; it has to be disabled for this app to use that camera.
+
+## License
+
+[MIT](LICENSE)
