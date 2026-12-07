@@ -174,6 +174,59 @@ public class ClipStoreTest {
         assertTrue(locked.getParentFile().isDirectory());
     }
 
+    // ------------------------------------------------------------------
+    // pruneToNewest
+    // ------------------------------------------------------------------
+
+    @Test
+    public void pruneToNewestKeepsTheNewestClipsOfEachCamera() throws IOException {
+        ClipStore store = new ClipStore(base, 1L << 30);
+        File rearOld = touch(loopDir, "REAR_20260101_000000.mp4", 10, 1000);
+        File rearMid = touch(loopDir, "REAR_20260101_000100.mp4", 10, 2000);
+        File rearNew = touch(loopDir, "REAR_20260101_000200.mp4", 10, 3000);
+        File frontOld = touch(loopDir, "FRONT_20260101_000000.mp4", 10, 1000);
+        File frontNew = touch(loopDir, "FRONT_20260101_000100.mp4", 10, 2000);
+        store.pruneToNewest(2);
+        assertFalse(rearOld.exists());
+        assertTrue(rearMid.exists());
+        assertTrue(rearNew.exists());
+        assertTrue("a camera under its limit loses nothing", frontOld.exists());
+        assertTrue(frontNew.exists());
+    }
+
+    /** Footage from an earlier drive must survive however long the truck sat parked. */
+    @Test
+    public void pruneToNewestIgnoresHowOldTheClipsAre() throws IOException {
+        ClipStore store = new ClipStore(base, 1L << 30);
+        File ancient = touch(loopDir, "REAR_20200101_000000.mp4", 10, 1000);
+        store.pruneToNewest(2);
+        assertTrue(ancient.exists());
+    }
+
+    @Test
+    public void pruneToNewestSparesActiveAndLockedClips() throws IOException {
+        ClipStore store = new ClipStore(base, 1L << 30);
+        File activeClip = store.newClip(CameraInfoModel.Role.REAR);
+        File active = touch(loopDir, activeClip.getName(), 10, 500);
+        File locked = touch(lockedDir, "REAR_20260101_000000.mp4", 10, 600);
+        File closedOld = touch(loopDir, "REAR_20260101_000100.mp4", 10, 1000);
+        File closedNew = touch(loopDir, "REAR_20260101_000200.mp4", 10, 2000);
+        store.pruneToNewest(1);
+        assertTrue("the open clip does not count against the limit", active.exists());
+        assertTrue(locked.exists());
+        assertFalse(closedOld.exists());
+        assertTrue(closedNew.exists());
+    }
+
+    @Test
+    public void pruneToNewestWithNoLimitOrNoDirIsHarmless() throws IOException {
+        ClipStore store = new ClipStore(base, 1L << 30);
+        store.pruneToNewest(5); // no loop dir yet
+        File clip = touch(loopDir, "REAR_20260101_000000.mp4", 10, 1000);
+        store.pruneToNewest(0);
+        assertTrue(clip.exists());
+    }
+
     @Test
     public void pruneOnEmptyStoreIsHarmless() {
         ClipStore store = new ClipStore(base, 1L << 20);

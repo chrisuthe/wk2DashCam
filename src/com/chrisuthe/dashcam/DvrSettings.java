@@ -15,14 +15,13 @@ final class DvrSettings {
     static final int[] SEGMENT_MINUTES = {1, 3, 5};
 
     /**
-     * Requested crash-clip retention, in seconds, offered by the cycle control.
+     * Footage retained per camera, in seconds, paired with each segment length.
      *
      * Clips are only ever complete files, so this is treated as a floor: the
      * effective window is rounded up to a whole number of segments by
-     * effectiveCycleSeconds(). A 30s request against 1-min segments therefore
-     * retains one 1-min clip rather than a truncated fragment.
+     * effectiveCycleSeconds().
      */
-    static final int[] CYCLE_SECONDS = {30, 300, 600};
+    static final int[] CYCLE_SECONDS = {3 * 3600, 6 * 3600, 12 * 3600};
     private static final int[] QUOTA_GB = {4, 8, 16, 32, 64, 128};
     private static final int[] HOLD_SECONDS = {0, 3, 5};
 
@@ -89,8 +88,8 @@ final class DvrSettings {
         DvrSettings s = load(ctx);
         SharedPreferences.Editor e = prefs(ctx).edit();
         switch (which) {
-            // Length of retained crash footage. Both halves of the pairing move
-            // together so the window stays a multiple of the segment length.
+            // Both halves of the pairing move together so the retained window
+            // stays a multiple of the segment length.
             case SEGMENT: {
                 int i = indexOf(SEGMENT_MINUTES, s.segmentMinutes);
                 int n = (i + 1) % SEGMENT_MINUTES.length;
@@ -119,7 +118,7 @@ final class DvrSettings {
         return -1;
     }
 
-    /** Seconds of crash footage to retain; must be a multiple of the segment length. */
+    /** Seconds of footage to retain per camera for the given segment length. */
     static int cycleSeconds(int segmentMinutes) {
         int i = indexOf(SEGMENT_MINUTES, segmentMinutes);
         return i < 0 ? CYCLE_SECONDS[0] : CYCLE_SECONDS[i];
@@ -134,6 +133,13 @@ final class DvrSettings {
         if (segSecs <= 0 || requestedSeconds <= 0) return segSecs;
         int clips = (requestedSeconds + segSecs - 1) / segSecs;   // ceiling divide
         return clips * segSecs;
+    }
+
+    /** Whole clips each camera keeps in the loop for the given segment length. */
+    static int cycleClips(int segmentMinutes) {
+        int segSecs = segmentMinutes * 60;
+        if (segSecs <= 0) return 0;
+        return effectiveCycleSeconds(cycleSeconds(segmentMinutes), segmentMinutes) / segSecs;
     }
 
     private static int next(int[] options, int current) {

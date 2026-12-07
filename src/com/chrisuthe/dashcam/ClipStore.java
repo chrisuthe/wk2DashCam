@@ -6,9 +6,11 @@ import java.io.File;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /** Segment files on disk: loop/ is the FIFO ring, locked/ is exempt from pruning. */
@@ -62,17 +64,26 @@ final class ClipStore {
     }
 
     /**
-     * Deletes loop clips older than the crash-clip window. Locked clips are left
-     * alone: the user asked to keep them. Always follows the quota prune, which is
-     * what protects the disk; this only bounds how much footage is retained.
+     * Keeps each camera's newest keepPerCamera closed loop clips and deletes the rest.
+     * Counting clips rather than wall-clock age means time spent parked or powered
+     * off never expires footage. Always follows the quota prune, which is what
+     * protects the disk; this only bounds how much footage is retained.
      */
-    synchronized void pruneByAge(long maxAgeUs) {
+    synchronized void pruneToNewest(int keepPerCamera) {
         File[] files = loopDir.listFiles();
-        if (files == null || maxAgeUs <= 0) return;
-        long cutoff = System.currentTimeMillis() - (maxAgeUs / 1000L);
+        if (files == null || keepPerCamera <= 0) return;
+        Map<String, List<File>> byCamera = new HashMap<>();
         for (File f : files) {
-            if (active.contains(f) || f.lastModified() >= cutoff) continue;
-            if (f.delete()) Log.i(TAG, "Expired " + f.getName());
+            if (active.contains(f)) continue;
+            String name = f.getName();
+            int cut = name.indexOf('_');
+            byCamera.computeIfAbsent(cut < 0 ? name : name.substring(0, cut), k -> new ArrayList<>()).add(f);
+        }
+        for (List<File> clips : byCamera.values()) {
+            clips.sort((a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+            for (File f : clips.subList(Math.min(keepPerCamera, clips.size()), clips.size())) {
+                if (f.delete()) Log.i(TAG, "Expired " + f.getName());
+            }
         }
     }
 

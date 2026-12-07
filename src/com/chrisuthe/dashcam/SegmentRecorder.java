@@ -32,8 +32,8 @@ final class SegmentRecorder {
     private final int sarNum;
     private final int sarDen;
     private final int fps;
-    /** Crash clips must be whole files, so this is a multiple of segmentUs. */
-    private final long cycleUs;
+    /** Closed clips this camera keeps in the loop. */
+    private final int keepClips;
     private final MediaCodec codec;
     private Surface inputSurface;
 
@@ -56,8 +56,7 @@ final class SegmentRecorder {
         this.enc = enc;
         this.failureListener = failureListener;
         this.segmentUs = settings.segmentMinutes * 60_000_000L;
-        this.cycleUs = DvrSettings.effectiveCycleSeconds(
-                DvrSettings.cycleSeconds(settings.segmentMinutes), settings.segmentMinutes) * 1_000_000L;
+        this.keepClips = DvrSettings.cycleClips(settings.segmentMinutes);
         this.size = size;
         int num = Math.round(displayAspect * size.getHeight());
         int den = size.getWidth();
@@ -246,8 +245,8 @@ final class SegmentRecorder {
         } else {
             store.discard(clip);
         }
-        // Bound retention by the crash-clip window; quota pruning runs inside.
+        // Quota first, since that protects the disk; then cap how much footage is kept.
         store.prune();
-        store.pruneByAge(cycleUs);
+        store.pruneToNewest(keepClips);
     }
 }

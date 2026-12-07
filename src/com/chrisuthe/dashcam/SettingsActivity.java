@@ -146,7 +146,7 @@ public class SettingsActivity extends Activity {
             switch (ROWS[i]) {
                 case DvrSettings.SEGMENT:
                     // Show the window actually retained, which is rounded to whole clips.
-                    rowValues[i].setText(String.format(Locale.US, "%d min / %s clip",
+                    rowValues[i].setText(String.format(Locale.US, "%d min / keep %s",
                             s.segmentMinutes,
                             cycleLabel(DvrSettings.effectiveCycleSeconds(
                                     DvrSettings.cycleSeconds(s.segmentMinutes), s.segmentMinutes))));
@@ -183,7 +183,7 @@ public class SettingsActivity extends Activity {
 
     private static String rowCaption(int row) {
         switch (row) {
-            case DvrSettings.SEGMENT: return "Segment / crash clip";
+            case DvrSettings.SEGMENT: return "Segment / footage kept";
             case DvrSettings.CODEC: return "Codec";
             case DvrSettings.STORAGE: return "Storage";
             case DvrSettings.QUOTA: return "Loop quota";
@@ -196,8 +196,9 @@ public class SettingsActivity extends Activity {
         }
     }
 
-    /** e.g. 60 -> "1 min". Never fractional, because the value is a whole-clip count. */
+    /** e.g. 10800 -> "3 h", 360 -> "6 min". Never fractional, because the value is a whole-clip count. */
     private static String cycleLabel(int seconds) {
+        if (seconds % 3600 == 0) return String.format(Locale.US, "%d h", seconds / 3600);
         return seconds % 60 == 0
                 ? String.format(Locale.US, "%d min", seconds / 60)
                 : seconds + "s";

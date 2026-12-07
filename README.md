@@ -12,7 +12,8 @@ indexes the related head-unit work.
   (camera `"12"`, the WK2's factory rear camera).
 - A foreground service that records a segmented loop with the hardware encoder.
   Segments are fragmented MP4, so a power cut keeps the clip.
-- A loop quota with oldest-first deletion, clip locking and a crash-clip retention cycle.
+- A loop quota with oldest-first deletion, clip locking, and a cap of 3 to 12 hours of
+  footage per camera, depending on the segment length.
 - A floating reverse view that replaces the stock one.
 - A settings screen for the recorder.
 
