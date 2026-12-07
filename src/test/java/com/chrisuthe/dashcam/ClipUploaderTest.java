@@ -31,7 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Off-device tests for the uploader, against an in-process stand-in for server/dashcam_server.py. */
+/** Off-device tests for the uploader, against an in-process stand-in for dashcam-clip-server. */
 public class ClipUploaderTest {
     private static final String TOKEN = "test-token-0123456789";
     private static final long OLD = System.currentTimeMillis() - 60_000;

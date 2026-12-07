@@ -61,35 +61,20 @@ recording starts.
 - Not written yet: GPS position in `event.json`, `thumb.png`, and the SEI telemetry
   that some viewers overlay. Clips recorded in the plain layout are left as they are.
 
-The clip server mirrors the same tree under `clips/TeslaCam`, so a viewer can be pointed
-at that folder read-only.
+The clip server mirrors the same tree under its `clips/TeslaCam` folder, so a viewer can
+be pointed at that folder read-only.
 
 ## Clip server
 
-`server/` holds a small upload server (Python, standard library only) and its Docker
-files. The app pushes closed clips to it in 4 MB chunks, locked clips first and then
-the newest, and resumes a clip that was cut off.
+The upload target is [dashcam-clip-server](https://github.com/chrisuthe/dashcam-clip-server),
+a small Docker container that sits behind a TLS reverse proxy. Its README covers setup
+and the upload protocol.
 
-```sh
-cd server
-mkdir clips                                 # must be writable by uid 1000
-DASHCAM_TOKEN=$(openssl rand -hex 24) docker compose up -d --build
-python3 -m unittest test_dashcam_server     # the server's own tests
-```
-
-- The container speaks plain HTTP on port 8080. Point a reverse proxy at it and let
-  the proxy carry TLS; in Nginx Proxy Manager a proxy host to `<host>:8080` is enough.
-- Every request except `/healthz` needs the token, so the app sends it with each chunk.
-  Use the `https://` address anywhere outside the LAN.
-- Clips land in `clips/loop` and `clips/locked`, or under `clips/TeslaCam` in the
-  TeslaCam format. `DASHCAM_LOOP_QUOTA_GB` caps the loop folder and, separately,
-  `TeslaCam/RecentClips`; locked clips and saved events are never deleted.
-- `GET /clips` and `GET /files` with the token list what the server holds.
-
-In the app's settings, set **Server URL** and **Upload token**, then pick **Locked
-clips** or **All clips** under **Upload to server**. Uploads run while the dash cam
-service is alive, which is whenever it is recording, and by default only on an
-unmetered network.
+The app pushes closed clips to it in 4 MB chunks, locked clips first and then the
+newest, and resumes a clip that was cut off. In the app's settings, set **Server URL**
+and **Upload token** (the server's `DASHCAM_TOKEN`), then pick **Locked clips** or
+**All clips** under **Upload to server**. Uploads run while the dash cam service is
+alive, which is whenever it is recording, and by default only on an unmetered network.
 
 ## Build
 
