@@ -1,6 +1,7 @@
 package com.chrisuthe.dashcam;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
@@ -186,6 +187,21 @@ public class DvrSettingsTest {
         assertEquals(VideoStamp.SPEED_OFF, DvrSettings.load(ctx).stampSpeed);
         DvrSettings.prefs(ctx).edit().putInt("stamp_speed", 7).apply();
         assertEquals(VideoStamp.SPEED_OFF, DvrSettings.load(ctx).stampSpeed);
+        DvrSettings.prefs(ctx).edit().remove("stamp_speed").apply();
+    }
+
+    @Test
+    public void driveDataIsOffUntilTurnedOnAndNeedsGps() {
+        DvrSettings.prefs(ctx).edit().remove("dvr_drive_data").remove("stamp_speed").apply();
+        assertFalse(DvrSettings.load(ctx).driveData);
+        assertFalse(DvrSettings.load(ctx).wantsGps());
+        DvrSettings.cycle(ctx, DvrSettings.DRIVE_DATA);
+        assertTrue(DvrSettings.load(ctx).driveData);
+        assertTrue(DvrSettings.load(ctx).wantsGps());
+        DvrSettings.cycle(ctx, DvrSettings.DRIVE_DATA);
+        assertFalse(DvrSettings.load(ctx).driveData);
+        DvrSettings.cycle(ctx, DvrSettings.STAMP_SPEED);
+        assertTrue("the speed overlay needs it too", DvrSettings.load(ctx).wantsGps());
         DvrSettings.prefs(ctx).edit().remove("stamp_speed").apply();
     }
 

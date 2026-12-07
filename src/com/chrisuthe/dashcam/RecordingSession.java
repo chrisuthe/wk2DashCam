@@ -8,16 +8,20 @@ final class RecordingSession {
     /** The TeslaCam tree and its shared segment clock, or null in the plain layout. */
     final TeslaCamStore tesla;
     final SegmentClock clock;
+    /** Each frame's Tesla drive data, or null when clips carry none. */
+    final TeslaSei.Source driveData;
 
-    RecordingSession(DvrSettings settings, ClipStore store) {
+    RecordingSession(DvrSettings settings, ClipStore store, TeslaSei.Source driveData) {
         this.settings = settings;
+        this.driveData = driveData;
         this.store = store;
         this.tesla = null;
         this.clock = null;
     }
 
-    RecordingSession(DvrSettings settings, TeslaCamStore tesla, SegmentClock clock) {
+    RecordingSession(DvrSettings settings, TeslaCamStore tesla, SegmentClock clock, TeslaSei.Source driveData) {
         this.settings = settings;
+        this.driveData = driveData;
         this.store = null;
         this.tesla = tesla;
         this.clock = clock;

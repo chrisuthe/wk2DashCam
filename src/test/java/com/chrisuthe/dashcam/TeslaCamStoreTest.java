@@ -138,7 +138,7 @@ public class TeslaCamStoreTest {
         record(store, 0);
         record(store, 1);
         List<File> current = open(store, 2);
-        assertTrue(store.lockEvent(t0 + 150_000, TeslaCamStore.REASON_MANUAL, "0"));
+        assertTrue(store.lockEvent(t0 + 150_000, TeslaCamStore.REASON_MANUAL, "0", null));
 
         String event = "TeslaCam/SavedClips/2026-12-07_15-39-30/";
         // The previous segment moves at once; the folder is not complete until the current one closes.
@@ -164,7 +164,7 @@ public class TeslaCamStoreTest {
         TeslaCamStore store = store();
         record(store, 0);
         store.endSegment();
-        store.lockEvent(t0 + 72_000, TeslaCamStore.REASON_MANUAL, "0");
+        store.lockEvent(t0 + 72_000, TeslaCamStore.REASON_MANUAL, "0", null);
         String json = new String(Files.readAllBytes(
             new File(base, "TeslaCam/SavedClips/2026-12-07_15-38-12/event.json").toPath()), StandardCharsets.UTF_8);
         assertTrue(json, json.contains("\"timestamp\": \"2026-12-07T15:38:12\""));
@@ -177,7 +177,7 @@ public class TeslaCamStoreTest {
 
     @Test
     public void lockWithNothingRecordedDoesNothing() {
-        assertFalse(store().lockEvent(t0, TeslaCamStore.REASON_MANUAL, "0"));
+        assertFalse(store().lockEvent(t0, TeslaCamStore.REASON_MANUAL, "0", null));
         assertTrue(tree().isEmpty());
     }
 
@@ -186,8 +186,8 @@ public class TeslaCamStoreTest {
         TeslaCamStore store = store();
         record(store, 0);
         open(store, 1);
-        assertTrue(store.lockEvent(t0 + 70_000, TeslaCamStore.REASON_MANUAL, "0"));
-        assertFalse(store.lockEvent(t0 + 80_000, TeslaCamStore.REASON_MANUAL, "0"));
+        assertTrue(store.lockEvent(t0 + 70_000, TeslaCamStore.REASON_MANUAL, "0", null));
+        assertFalse(store.lockEvent(t0 + 80_000, TeslaCamStore.REASON_MANUAL, "0", null));
         assertEquals(1, new File(base, "TeslaCam/SavedClips").list().length);
     }
 
@@ -213,7 +213,7 @@ public class TeslaCamStoreTest {
         TeslaCamStore store = store();
         record(store, 0);
         open(store, 1);
-        store.lockEvent(t0 + 70_000, TeslaCamStore.REASON_MANUAL, "0");
+        store.lockEvent(t0 + 70_000, TeslaCamStore.REASON_MANUAL, "0", null);
 
         store().recover();
         String event = "TeslaCam/SavedClips/2026-12-07_15-38-10/";
@@ -243,7 +243,7 @@ public class TeslaCamStoreTest {
         TeslaCamStore big = store();
         record(big, 0);
         big.endSegment();
-        big.lockEvent(t0 + 30_000, TeslaCamStore.REASON_MANUAL, "0");
+        big.lockEvent(t0 + 30_000, TeslaCamStore.REASON_MANUAL, "0", null);
         record(big, 1);
         record(big, 2);
         record(big, 3);
@@ -280,5 +280,15 @@ public class TeslaCamStoreTest {
         store.prune();
         assertEquals(Collections.singletonList("2026-12-08"),
             Arrays.asList(new File(base, "TeslaCam/RecentClips").list()));
+    }
+
+    @Test
+    public void eventJsonCarriesThePlaceWhenThereIsOne() {
+        String json = TeslaCamStore.eventJson(t0, TeslaCamStore.REASON_MANUAL, "0",
+            new GpsFix(44.977753, -93.265015, 0f, Float.NaN, 0));
+        assertTrue(json, json.contains("\"est_lat\": \"44.9778\",\n  \"est_lon\": \"-93.2650\","));
+        String none = TeslaCamStore.eventJson(t0, TeslaCamStore.REASON_MANUAL, "0", null);
+        assertFalse(none, none.contains("est_"));
+        assertTrue(none.contains("\"city\": \"\",\n  \"reason\""));
     }
 }

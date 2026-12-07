@@ -195,7 +195,7 @@ final class TeslaCamStore {
      * Saves the previous and the current segment of every camera into one event folder
      * named by the moment of the lock. Returns false when there is nothing to save.
      */
-    synchronized boolean lockEvent(long wallMs, String reason, String cameraIndex) {
+    synchronized boolean lockEvent(long wallMs, String reason, String cameraIndex, GpsFix place) {
         Set<String> stamps = new HashSet<>();
         if (previous != null) stamps.add(previous);
         if (current != null) stamps.add(current);
@@ -212,7 +212,7 @@ final class TeslaCamStore {
             Log.w(TAG, "Could not create " + dir);
             return false;
         }
-        String json = eventJson(wallMs, reason, cameraIndex);
+        String json = eventJson(wallMs, reason, cameraIndex, place);
         Event event = new Event(dir, stamps, json);
         // Kept beside the recordings until the folder is complete, so a power cut can't lose the lock.
         try {
@@ -229,12 +229,17 @@ final class TeslaCamStore {
         return true;
     }
 
-    /** One flat object of strings, which is what the TeslaCam tools parse. */
-    static String eventJson(long wallMs, String reason, String cameraIndex) {
+    /**
+     * One flat object of strings, which is what the TeslaCam tools parse. Without a place
+     * est_lat and est_lon are left out, since 0, 0 would read as a real one.
+     */
+    static String eventJson(long wallMs, String reason, String cameraIndex, GpsFix place) {
         String when = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).format(new Date(wallMs));
-        // No est_lat/est_lon: there is no GPS source yet, and 0,0 would read as a real place.
-        return "{\n  \"timestamp\": \"" + when + "\",\n  \"city\": \"\",\n  \"reason\": \"" + reason
-            + "\",\n  \"camera\": \"" + cameraIndex + "\"\n}\n";
+        String where = place == null ? ""
+            : String.format(Locale.US, "  \"est_lat\": \"%.4f\",\n  \"est_lon\": \"%.4f\",\n",
+                place.latDeg, place.lonDeg);
+        return "{\n  \"timestamp\": \"" + when + "\",\n  \"city\": \"\",\n" + where
+            + "  \"reason\": \"" + reason + "\",\n  \"camera\": \"" + cameraIndex + "\"\n}\n";
     }
 
     /**

@@ -11,8 +11,11 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
 
-/** Road speed from GPS, for the video overlay. Started and stopped on the main thread, read from any. */
-final class SpeedSource implements LocationListener, VideoStamp.SpeedReader {
+/**
+ * GPS for the speed overlay, the drive data in clips and the place of a saved event.
+ * Started and stopped on the main thread, read from any.
+ */
+final class GpsSource implements LocationListener, VideoStamp.SpeedReader {
     private static final String TAG = "WK2Dashcam";
     /** GPS reports once a second; past this the last fix says nothing about now. */
     static final long STALE_MS = 3000;
@@ -20,10 +23,9 @@ final class SpeedSource implements LocationListener, VideoStamp.SpeedReader {
     private final Context ctx;
     private boolean listening;
     private boolean warned;
-    private volatile float lastMps = Float.NaN;
-    private volatile long lastAtMs;
+    private volatile GpsFix last;
 
-    SpeedSource(Context ctx) {
+    GpsSource(Context ctx) {
         this.ctx = ctx;
     }
 
@@ -31,12 +33,12 @@ final class SpeedSource implements LocationListener, VideoStamp.SpeedReader {
         return ctx.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
     }
 
-    /** False when there is no permission or no GPS; the overlay then shows no reading. */
+    /** False when there is no permission or no GPS; readers then get no fix. */
     boolean start() {
         if (listening) return true;
         if (!permitted(ctx)) {
             // start() is retried on every refresh until the permission turns up.
-            if (!warned) Log.w(TAG, "Speed overlay has no reading: location permission missing");
+            if (!warned) Log.w(TAG, "No GPS: location permission missing");
             warned = true;
             return false;
         }
@@ -45,7 +47,7 @@ final class SpeedSource implements LocationListener, VideoStamp.SpeedReader {
             lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, this, Looper.getMainLooper());
             listening = true;
         } catch (RuntimeException e) {
-            if (!warned) Log.w(TAG, "Speed overlay has no reading: GPS unavailable", e);
+            if (!warned) Log.w(TAG, "No GPS: provider unavailable", e);
             warned = true;
         }
         return listening;
@@ -54,32 +56,35 @@ final class SpeedSource implements LocationListener, VideoStamp.SpeedReader {
     void stop() {
         if (!listening) return;
         listening = false;
-        lastMps = Float.NaN;
+        last = null;
         try {
             ctx.getSystemService(LocationManager.class).removeUpdates(this);
         } catch (RuntimeException ignored) {
         }
     }
 
-    @Override
-    public float metersPerSecond() {
-        return reading(lastMps, SystemClock.elapsedRealtime() - lastAtMs);
+    /** The latest fix if it is no older than maxAgeMs, else null. */
+    GpsFix fix(long maxAgeMs) {
+        return GpsFix.within(last, SystemClock.elapsedRealtime(), maxAgeMs);
     }
 
-    /** NaN once the fix is too old to trust. */
-    static float reading(float mps, long ageMs) {
-        return ageMs >= 0 && ageMs <= STALE_MS ? mps : Float.NaN;
+    @Override
+    public float metersPerSecond() {
+        GpsFix f = fix(STALE_MS);
+        return f != null ? f.speedMps : Float.NaN;
     }
 
     @Override
     public void onLocationChanged(Location l) {
-        lastMps = l.hasSpeed() ? l.getSpeed() : Float.NaN;
-        lastAtMs = l.getElapsedRealtimeNanos() / 1_000_000L;
+        last = new GpsFix(l.getLatitude(), l.getLongitude(),
+            l.hasSpeed() ? l.getSpeed() : Float.NaN,
+            l.hasBearing() ? l.getBearing() : Float.NaN,
+            l.getElapsedRealtimeNanos() / 1_000_000L);
     }
 
     @Override
     public void onProviderDisabled(String provider) {
-        lastMps = Float.NaN;
+        last = null;
     }
 
     @Override

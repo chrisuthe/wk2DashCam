@@ -49,6 +49,7 @@ public class SettingsActivity extends Activity {
             DvrSettings.SEGMENT,
             DvrSettings.CODEC,
             DvrSettings.TESLACAM,
+            DvrSettings.DRIVE_DATA,
             DvrSettings.STORAGE,
             DvrSettings.QUOTA,
             DvrSettings.AUTOSTART,
@@ -189,10 +190,14 @@ public class SettingsActivity extends Activity {
                 Toast.makeText(this, "Applies the next time recording starts", Toast.LENGTH_SHORT).show();
             }
         }
-        if (row == DvrSettings.STAMP_SPEED
-                && DvrSettings.load(this).stampSpeed != VideoStamp.SPEED_OFF && !SpeedSource.permitted(this)) {
-            // Speed comes from GPS. The value row shows whether this was granted.
+        if ((row == DvrSettings.STAMP_SPEED || row == DvrSettings.DRIVE_DATA)
+                && DvrSettings.load(this).wantsGps() && !GpsSource.permitted(this)) {
+            // Both come from GPS. The value row shows whether this was granted.
             requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, REQ_LOCATION);
+        } else if (row == DvrSettings.DRIVE_DATA && DvrSettings.load(this).driveData) {
+            Toast.makeText(this, DvrSettings.load(this).hevc
+                    ? "Only H.264 clips carry drive data; switch the codec to use it"
+                    : "Applies the next time recording starts", Toast.LENGTH_LONG).show();
         }
         if (row == DvrSettings.REVERSE && !Settings.canDrawOverlays(this)) {
             Toast.makeText(this, "Grant draw-over-apps permission to use the reverse overlay",
@@ -205,8 +210,8 @@ public class SettingsActivity extends Activity {
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         if (requestCode != REQ_LOCATION) return;
         refreshValues();
-        if (!SpeedSource.permitted(this)) {
-            Toast.makeText(this, "Without location permission the speed shows as --", Toast.LENGTH_LONG).show();
+        if (!GpsSource.permitted(this)) {
+            Toast.makeText(this, "Without location permission there is no speed or position", Toast.LENGTH_LONG).show();
         }
     }
 
@@ -241,9 +246,14 @@ public class SettingsActivity extends Activity {
                 case DvrSettings.STAMP_TIME:
                     rowValues[i].setText(s.stampTime ? "ON" : "OFF");
                     break;
+                case DvrSettings.DRIVE_DATA:
+                    rowValues[i].setText((s.driveData ? "ON" : "OFF")
+                            + (s.driveData && !GpsSource.permitted(this) ? " (no location permission)"
+                                    : s.driveData && s.hevc ? " (needs H.264)" : ""));
+                    break;
                 case DvrSettings.STAMP_SPEED:
                     rowValues[i].setText(VideoStamp.SPEED_NAMES[s.stampSpeed]
-                            + (s.stampSpeed != VideoStamp.SPEED_OFF && !SpeedSource.permitted(this)
+                            + (s.stampSpeed != VideoStamp.SPEED_OFF && !GpsSource.permitted(this)
                                     ? " (no location permission)" : ""));
                     break;
                 case DvrSettings.STAMP_POSITION:
@@ -309,6 +319,7 @@ public class SettingsActivity extends Activity {
             case DvrSettings.SEGMENT: return "Segment / footage kept";
             case DvrSettings.CODEC: return "Codec";
             case DvrSettings.TESLACAM: return "TeslaCam format";
+            case DvrSettings.DRIVE_DATA: return "GPS data in clips";
             case DvrSettings.STORAGE: return "Storage";
             case DvrSettings.QUOTA: return "Loop quota";
             case DvrSettings.AUTOSTART: return "Record on boot";
