@@ -157,4 +157,25 @@ public class DvrSettingsTest {
         assertEquals(2, DvrSettings.indexOf(DvrSettings.SEGMENT_MINUTES, 5));
         assertEquals(-1, DvrSettings.indexOf(DvrSettings.SEGMENT_MINUTES, 4));
     }
+
+    @Test
+    public void videoStampIsOffUntilTurnedOnAndWalksEveryCorner() {
+        DvrSettings.prefs(ctx).edit().remove("stamp_time").remove("stamp_position").apply();
+        assertTrue(!DvrSettings.load(ctx).stampTime);
+        assertEquals(VideoStamp.BOTTOM_LEFT, DvrSettings.load(ctx).stampPosition);
+
+        DvrSettings.cycle(ctx, DvrSettings.STAMP_TIME);
+        assertTrue(DvrSettings.load(ctx).stampTime);
+        for (int i = 1; i <= VideoStamp.POSITION_NAMES.length; i++) {
+            DvrSettings.cycle(ctx, DvrSettings.STAMP_POSITION);
+            assertEquals(i % VideoStamp.POSITION_NAMES.length, DvrSettings.load(ctx).stampPosition);
+        }
+    }
+
+    @Test
+    public void storedStampPositionOutOfRangeFallsBack() {
+        DvrSettings.prefs(ctx).edit().putInt("stamp_position", 9).apply();
+        assertEquals(VideoStamp.BOTTOM_LEFT, DvrSettings.load(ctx).stampPosition);
+        DvrSettings.prefs(ctx).edit().remove("stamp_position").apply();
+    }
 }

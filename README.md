@@ -16,6 +16,7 @@ indexes the related head-unit work.
   footage per camera, depending on the segment length.
 - A floating reverse view that replaces the stock one.
 - A settings screen for the recorder.
+- An optional date and time overlay burned into the recordings.
 - Upload of clips to a self-hosted server.
 - An optional TeslaCam format, so the usual TeslaCam viewers open the clips as they are.
 
@@ -32,6 +33,14 @@ module that runs inside the vendor service `com.syu.ms` on a rooted unit:
   picture. Without that answer SyuBridge puts the stock reverse view back.
 
 Recording and live preview work without SyuBridge or root.
+
+## Video overlay
+
+**Date & time** under **Video overlay** in the settings burns the head unit's local date
+and time into every recording, in the corner chosen under **Position**. It is drawn onto
+the frames on their way to the encoder, so the live previews and the reverse view stay
+clean, and it takes effect the next time recording starts. It is off by default; TeslaCam
+viewers show the time from the file names on their own.
 
 ## TeslaCam format
 

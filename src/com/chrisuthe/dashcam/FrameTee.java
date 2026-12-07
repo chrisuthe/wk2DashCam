@@ -85,6 +85,7 @@ final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
     private EGLSurface encoderEgl = EGL14.EGL_NO_SURFACE;
     private final Map<SurfaceTexture, EGLSurface> previews = new LinkedHashMap<>();
     private Runnable onEncoderLost;
+    private StampRenderer stamp;
     private int program;
     private int aPos;
     private int aTex;
@@ -184,18 +185,44 @@ final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
         return cameraSurface;
     }
 
-    /** onLost fires on the GL thread if the encoder surface stops accepting frames. */
-    void setEncoder(Surface surface, Runnable onLost) {
+    /**
+     * onLost fires on the GL thread if the encoder surface stops accepting frames.
+     * videoStamp is burned into the recording only, never the previews; null for none.
+     */
+    void setEncoder(Surface surface, VideoStamp videoStamp, Runnable onLost) {
         gl.post(() -> {
             if (released) return;
             destroyEncoder();
             encoderEgl = createWindowSurface(surface);
             if (encoderEgl == EGL14.EGL_NO_SURFACE) {
                 onLost.run();
-            } else {
-                onEncoderLost = onLost;
+                return;
             }
+            onEncoderLost = onLost;
+            if (videoStamp != null) startStamp(videoStamp);
         });
+    }
+
+    private void startStamp(VideoStamp videoStamp) {
+        try {
+            if (!EGL14.eglMakeCurrent(display, encoderEgl, encoderEgl, context)) throw eglError("eglMakeCurrent");
+            int[] dim = new int[2];
+            EGL14.eglQuerySurface(display, encoderEgl, EGL14.EGL_WIDTH, dim, 0);
+            EGL14.eglQuerySurface(display, encoderEgl, EGL14.EGL_HEIGHT, dim, 1);
+            stamp = new StampRenderer(videoStamp, dim[0], dim[1]);
+        } catch (RuntimeException e) {
+            Log.w(TAG, name + " video overlay unavailable, recording without it", e);
+        }
+    }
+
+    /** A failing overlay must never cost footage, so it is dropped and the frame still goes out. */
+    private void drawStamp() {
+        try {
+            stamp.draw(System.currentTimeMillis());
+        } catch (RuntimeException e) {
+            Log.w(TAG, name + " video overlay failed, recording without it", e);
+            stamp = null;
+        }
     }
 
     /** after runs once no more frames will be drawn into the encoder surface. */
@@ -266,6 +293,7 @@ final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
             }
             if (encoderEgl != EGL14.EGL_NO_SURFACE) {
                 draw(encoderEgl);
+                if (stamp != null) drawStamp();
                 // Carry the sensor timestamp through so segment timing follows the camera clock.
                 EGLExt.eglPresentationTimeANDROID(display, encoderEgl, cameraTex.getTimestamp());
                 if (!EGL14.eglSwapBuffers(display, encoderEgl)) {
@@ -320,7 +348,7 @@ final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
         if (idleSurface == EGL14.EGL_NO_SURFACE) throw eglError("eglCreatePbufferSurface");
         makeIdleCurrent();
 
-        program = buildProgram();
+        program = buildProgram(VERTEX_SHADER, FRAGMENT_SHADER);
         aPos = GLES20.glGetAttribLocation(program, "aPos");
         aTex = GLES20.glGetAttribLocation(program, "aTex");
         uTexMatrix = GLES20.glGetUniformLocation(program, "uTexMatrix");
@@ -378,6 +406,10 @@ final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
         onEncoderLost = null;
         if (encoderEgl == EGL14.EGL_NO_SURFACE) return;
         makeIdleCurrent();
+        if (stamp != null) {
+            stamp.release();
+            stamp = null;
+        }
         EGL14.eglDestroySurface(display, encoderEgl);
         encoderEgl = EGL14.EGL_NO_SURFACE;
     }
@@ -413,9 +445,9 @@ final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
         EGL14.eglReleaseThread();
     }
 
-    private static int buildProgram() {
-        int vs = compile(GLES20.GL_VERTEX_SHADER, VERTEX_SHADER);
-        int fs = compile(GLES20.GL_FRAGMENT_SHADER, FRAGMENT_SHADER);
+    static int buildProgram(String vertexShader, String fragmentShader) {
+        int vs = compile(GLES20.GL_VERTEX_SHADER, vertexShader);
+        int fs = compile(GLES20.GL_FRAGMENT_SHADER, fragmentShader);
         int p = GLES20.glCreateProgram();
         GLES20.glAttachShader(p, vs);
         GLES20.glAttachShader(p, fs);

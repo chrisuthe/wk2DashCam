@@ -17,6 +17,7 @@ import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.TimeZone;
 
 /**
  * One role's camera, owned by the service. The camera stays open while any preview is
@@ -305,11 +306,15 @@ final class CameraPipeline {
 
     private void startRecorder() {
         try {
-            final SegmentRecorder r = new SegmentRecorder(role, size,
-                external ? (float) size.getWidth() / size.getHeight() : 4f / 3f, frameRate, session, enc,
+            float gridAspect = (float) size.getWidth() / size.getHeight();
+            float displayAspect = external ? gridAspect : 4f / 3f;
+            final SegmentRecorder r = new SegmentRecorder(role, size, displayAspect, frameRate, session, enc,
                 failed -> cam.post(() -> onRecorderFailed(failed)));
             recorder = r;
-            tee.setEncoder(r.getInputSurface(), () -> cam.post(() -> onRecorderFailed(r)));
+            DvrSettings s = session.settings;
+            VideoStamp stamp = s.stampTime
+                ? new VideoStamp(s.stampPosition, displayAspect / gridAspect, TimeZone.getDefault()) : null;
+            tee.setEncoder(r.getInputSurface(), stamp, () -> cam.post(() -> onRecorderFailed(r)));
         } catch (Throwable t) {
             Log.e(TAG, role.label + " encoder start failed", t);
             encoderNotBefore = SystemClock.uptimeMillis() + ENCODER_BACKOFF_MS;

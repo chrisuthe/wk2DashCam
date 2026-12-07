@@ -12,6 +12,7 @@ final class DvrSettings {
     static final int SEGMENT = 0, CODEC = 1, STORAGE = 2, QUOTA = 3, AUTOSTART = 4;
     static final int REVERSE = 5, REVERSE_LAYOUT = 6, REVERSE_HOLD = 7;
     static final int UPLOAD = 8, UPLOAD_NETWORK = 9, TESLACAM = 10;
+    static final int STAMP_TIME = 11, STAMP_POSITION = 12;
 
     static final int UPLOAD_OFF = 0, UPLOAD_LOCKED = 1, UPLOAD_ALL = 2;
     static final String[] UPLOAD_NAMES = {"Off", "Locked clips", "All clips"};
@@ -43,6 +44,9 @@ final class DvrSettings {
     final boolean uploadAnyNetwork;
     final String uploadUrl;
     final String uploadToken;
+    /** Burn the date and time into each recording. */
+    final boolean stampTime;
+    final int stampPosition;
 
     private DvrSettings(SharedPreferences sp) {
         segmentMinutes = sp.getInt("dvr_segment_min", 1);
@@ -59,6 +63,9 @@ final class DvrSettings {
         uploadAnyNetwork = sp.getBoolean("upload_any_network", false);
         uploadUrl = sp.getString("upload_url", "");
         uploadToken = sp.getString("upload_token", "");
+        stampTime = sp.getBoolean("stamp_time", false);
+        int pos = sp.getInt("stamp_position", VideoStamp.BOTTOM_LEFT);
+        stampPosition = pos >= 0 && pos < VideoStamp.POSITION_NAMES.length ? pos : VideoStamp.BOTTOM_LEFT;
     }
 
     static SharedPreferences prefs(Context ctx) {
@@ -125,6 +132,10 @@ final class DvrSettings {
             case REVERSE_HOLD: e.putInt("reverse_hold_s", next(HOLD_SECONDS, s.reverseHoldSeconds)); break;
             case UPLOAD: e.putInt("upload_mode", (s.uploadMode + 1) % UPLOAD_NAMES.length); break;
             case UPLOAD_NETWORK: e.putBoolean("upload_any_network", !s.uploadAnyNetwork); break;
+            case STAMP_TIME: e.putBoolean("stamp_time", !s.stampTime); break;
+            case STAMP_POSITION:
+                e.putInt("stamp_position", (s.stampPosition + 1) % VideoStamp.POSITION_NAMES.length);
+                break;
             default: break;
         }
         e.apply();
