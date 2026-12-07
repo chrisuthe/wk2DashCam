@@ -12,7 +12,7 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 
 /**
- * Covers the crash-clip window and its pairing with the segment length.
+ * Covers the retention window and its pairing with the segment length.
  *
  * The pairing is the subtle part: a cycle that is not a multiple of the segment
  * would cut a clip mid-file, so every offered option has to divide evenly.
@@ -85,9 +85,21 @@ public class DvrSettingsTest {
 
     @Test
     public void cycleSecondsCoversEachSegmentChoice() {
-        assertEquals(30, DvrSettings.cycleSeconds(1));
-        assertEquals(300, DvrSettings.cycleSeconds(3));
-        assertEquals(600, DvrSettings.cycleSeconds(5));
+        assertEquals(3 * 3600, DvrSettings.cycleSeconds(1));
+        assertEquals(6 * 3600, DvrSettings.cycleSeconds(3));
+        assertEquals(12 * 3600, DvrSettings.cycleSeconds(5));
+    }
+
+    /** Every pairing keeps at least a few hours of footage per camera. */
+    @Test
+    public void everySegmentChoiceKeepsHoursOfFootage() {
+        assertEquals(180, DvrSettings.cycleClips(1));
+        assertEquals(120, DvrSettings.cycleClips(3));
+        assertEquals(144, DvrSettings.cycleClips(5));
+        assertEquals(0, DvrSettings.cycleClips(0));
+        for (int mins : DvrSettings.SEGMENT_MINUTES) {
+            assertTrue(DvrSettings.cycleClips(mins) * mins >= 180);
+        }
     }
 
     /** A segment length from an older build must not produce a zero-length window. */
@@ -103,12 +115,12 @@ public class DvrSettingsTest {
         DvrSettings.cycle(ctx, DvrSettings.SEGMENT);   // 1 -> 3
         DvrSettings s = DvrSettings.load(ctx);
         assertEquals(3, s.segmentMinutes);
-        assertEquals(300, DvrSettings.cycleSeconds(s.segmentMinutes));
+        assertEquals(6 * 3600, DvrSettings.cycleSeconds(s.segmentMinutes));
 
         DvrSettings.cycle(ctx, DvrSettings.SEGMENT);   // 3 -> 5
         s = DvrSettings.load(ctx);
         assertEquals(5, s.segmentMinutes);
-        assertEquals(600, DvrSettings.cycleSeconds(s.segmentMinutes));
+        assertEquals(12 * 3600, DvrSettings.cycleSeconds(s.segmentMinutes));
     }
 
     @Test

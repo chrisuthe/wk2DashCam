@@ -11,18 +11,21 @@ import java.util.List;
 final class DvrSettings {
     static final int SEGMENT = 0, CODEC = 1, STORAGE = 2, QUOTA = 3, AUTOSTART = 4;
     static final int REVERSE = 5, REVERSE_LAYOUT = 6, REVERSE_HOLD = 7;
+    static final int UPLOAD = 8, UPLOAD_NETWORK = 9;
+
+    static final int UPLOAD_OFF = 0, UPLOAD_LOCKED = 1, UPLOAD_ALL = 2;
+    static final String[] UPLOAD_NAMES = {"Off", "Locked clips", "All clips"};
 
     static final int[] SEGMENT_MINUTES = {1, 3, 5};
 
     /**
-     * Requested crash-clip retention, in seconds, offered by the cycle control.
+     * Footage retained per camera, in seconds, paired with each segment length.
      *
      * Clips are only ever complete files, so this is treated as a floor: the
      * effective window is rounded up to a whole number of segments by
-     * effectiveCycleSeconds(). A 30s request against 1-min segments therefore
-     * retains one 1-min clip rather than a truncated fragment.
+     * effectiveCycleSeconds().
      */
-    static final int[] CYCLE_SECONDS = {30, 300, 600};
+    static final int[] CYCLE_SECONDS = {3 * 3600, 6 * 3600, 12 * 3600};
     private static final int[] QUOTA_GB = {4, 8, 16, 32, 64, 128};
     private static final int[] HOLD_SECONDS = {0, 3, 5};
 
@@ -34,6 +37,10 @@ final class DvrSettings {
     final boolean reverseOverlay;
     final int reverseLayout;
     final int reverseHoldSeconds;
+    final int uploadMode;
+    final boolean uploadAnyNetwork;
+    final String uploadUrl;
+    final String uploadToken;
 
     private DvrSettings(SharedPreferences sp) {
         segmentMinutes = sp.getInt("dvr_segment_min", 1);
@@ -44,6 +51,11 @@ final class DvrSettings {
         reverseOverlay = sp.getBoolean("reverse_overlay", false);
         reverseLayout = sp.getInt("reverse_layout", ReverseOverlay.LAYOUT_REAR);
         reverseHoldSeconds = sp.getInt("reverse_hold_s", 3);
+        int mode = sp.getInt("upload_mode", UPLOAD_OFF);
+        uploadMode = mode >= 0 && mode < UPLOAD_NAMES.length ? mode : UPLOAD_OFF;
+        uploadAnyNetwork = sp.getBoolean("upload_any_network", false);
+        uploadUrl = sp.getString("upload_url", "");
+        uploadToken = sp.getString("upload_token", "");
     }
 
     static SharedPreferences prefs(Context ctx) {
@@ -89,8 +101,8 @@ final class DvrSettings {
         DvrSettings s = load(ctx);
         SharedPreferences.Editor e = prefs(ctx).edit();
         switch (which) {
-            // Length of retained crash footage. Both halves of the pairing move
-            // together so the window stays a multiple of the segment length.
+            // Both halves of the pairing move together so the retained window
+            // stays a multiple of the segment length.
             case SEGMENT: {
                 int i = indexOf(SEGMENT_MINUTES, s.segmentMinutes);
                 int n = (i + 1) % SEGMENT_MINUTES.length;
@@ -107,9 +119,19 @@ final class DvrSettings {
                 e.putInt("reverse_layout", (s.reverseLayout + 1) % ReverseOverlay.LAYOUT_NAMES.length);
                 break;
             case REVERSE_HOLD: e.putInt("reverse_hold_s", next(HOLD_SECONDS, s.reverseHoldSeconds)); break;
+            case UPLOAD: e.putInt("upload_mode", (s.uploadMode + 1) % UPLOAD_NAMES.length); break;
+            case UPLOAD_NETWORK: e.putBoolean("upload_any_network", !s.uploadAnyNetwork); break;
             default: break;
         }
         e.apply();
+    }
+
+    static void setUploadUrl(Context ctx, String url) {
+        prefs(ctx).edit().putString("upload_url", url.trim()).apply();
+    }
+
+    static void setUploadToken(Context ctx, String token) {
+        prefs(ctx).edit().putString("upload_token", token.trim()).apply();
     }
 
     static int indexOf(int[] options, int current) {
@@ -119,7 +141,7 @@ final class DvrSettings {
         return -1;
     }
 
-    /** Seconds of crash footage to retain; must be a multiple of the segment length. */
+    /** Seconds of footage to retain per camera for the given segment length. */
     static int cycleSeconds(int segmentMinutes) {
         int i = indexOf(SEGMENT_MINUTES, segmentMinutes);
         return i < 0 ? CYCLE_SECONDS[0] : CYCLE_SECONDS[i];
@@ -134,6 +156,13 @@ final class DvrSettings {
         if (segSecs <= 0 || requestedSeconds <= 0) return segSecs;
         int clips = (requestedSeconds + segSecs - 1) / segSecs;   // ceiling divide
         return clips * segSecs;
+    }
+
+    /** Whole clips each camera keeps in the loop for the given segment length. */
+    static int cycleClips(int segmentMinutes) {
+        int segSecs = segmentMinutes * 60;
+        if (segSecs <= 0) return 0;
+        return effectiveCycleSeconds(cycleSeconds(segmentMinutes), segmentMinutes) / segSecs;
     }
 
     private static int next(int[] options, int current) {

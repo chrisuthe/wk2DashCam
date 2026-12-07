@@ -297,7 +297,9 @@ public class MainActivity extends Activity implements CameraSlotView.SlotListene
         if (service.isRecording()) {
             service.stopRecording();
         } else if (!service.startRecording()) {
-            Toast.makeText(this, "Can't record: CAMERA permission missing", Toast.LENGTH_LONG).show();
+            boolean granted = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
+            Toast.makeText(this, granted ? "Can't record: foreground service refused"
+                    : "Can't record: CAMERA permission missing", Toast.LENGTH_LONG).show();
         }
     }
 
@@ -319,7 +321,7 @@ public class MainActivity extends Activity implements CameraSlotView.SlotListene
             + s.segmentMinutes + " min " + (s.hevc ? "H.265" : "H.264") + " · " + s.quotaGb + " GB loop");
     }
 
-    /** Shared with SettingsActivity so both entry points behave identically. */
+    /** Puts the reverse overlay up without waiting for reverse gear. */
     static void testOverlay(Context ctx) {
         if (!Settings.canDrawOverlays(ctx)) {
             Toast.makeText(ctx, "Allow display over other apps for the overlay", Toast.LENGTH_LONG).show();
@@ -328,7 +330,7 @@ public class MainActivity extends Activity implements CameraSlotView.SlotListene
             return;
         }
         ctx.startForegroundService(new Intent(ctx, DashcamService.class)
-                .setAction(DashcamService.ACTION_START));
+                .setAction(DashcamService.ACTION_SHOW_OVERLAY));
     }
 
     @Override

@@ -1,14 +1,17 @@
 package com.chrisuthe.dashcam;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -26,6 +29,11 @@ public class SettingsActivity extends Activity {
 
     /** Sentinel row that runs an action instead of cycling a setting. */
     private static final int ACTION_TEST_OVERLAY = 100;
+    /** Rows edited as text rather than cycled. */
+    private static final int TEXT_UPLOAD_URL = 101;
+    private static final int TEXT_UPLOAD_TOKEN = 102;
+    /** Read-only; tapping it re-reads the uploader's last report. */
+    private static final int INFO_UPLOAD_STATUS = 103;
 
     /** One entry per setting, in display order. */
     private static final int[] ROWS = {
@@ -38,6 +46,11 @@ public class SettingsActivity extends Activity {
             DvrSettings.REVERSE_LAYOUT,
             DvrSettings.REVERSE_HOLD,
             ACTION_TEST_OVERLAY,
+            DvrSettings.UPLOAD,
+            DvrSettings.UPLOAD_NETWORK,
+            TEXT_UPLOAD_URL,
+            TEXT_UPLOAD_TOKEN,
+            INFO_UPLOAD_STATUS,
     };
 
     private LinearLayout rowsContainer;
@@ -131,12 +144,42 @@ public class SettingsActivity extends Activity {
             MainActivity.testOverlay(this);
             return;
         }
+        if (row == TEXT_UPLOAD_URL || row == TEXT_UPLOAD_TOKEN) {
+            editText(row);
+            return;
+        }
+        if (row == INFO_UPLOAD_STATUS) {
+            refreshValues();
+            return;
+        }
         DvrSettings.cycle(this, row);
         if (row == DvrSettings.REVERSE && !Settings.canDrawOverlays(this)) {
             Toast.makeText(this, "Grant draw-over-apps permission to use the reverse overlay",
                     Toast.LENGTH_LONG).show();
         }
         refreshValues();
+    }
+
+    private void editText(int row) {
+        boolean url = row == TEXT_UPLOAD_URL;
+        DvrSettings s = DvrSettings.load(this);
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | (url
+                ? InputType.TYPE_TEXT_VARIATION_URI : InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD));
+        input.setHint(url ? "https://dashcam.example.com" : "Same value as DASHCAM_TOKEN on the server");
+        input.setText(url ? s.uploadUrl : s.uploadToken);
+        new AlertDialog.Builder(this)
+                .setTitle(rowCaption(row))
+                .setView(input)
+                .setPositiveButton("Save", (d, w) -> {
+                    String value = input.getText().toString();
+                    if (url) DvrSettings.setUploadUrl(this, value);
+                    else DvrSettings.setUploadToken(this, value);
+                    refreshValues();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     /** Re-reads every setting from prefs so the page always reflects the stored state. */
@@ -146,7 +189,7 @@ public class SettingsActivity extends Activity {
             switch (ROWS[i]) {
                 case DvrSettings.SEGMENT:
                     // Show the window actually retained, which is rounded to whole clips.
-                    rowValues[i].setText(String.format(Locale.US, "%d min / %s clip",
+                    rowValues[i].setText(String.format(Locale.US, "%d min / keep %s",
                             s.segmentMinutes,
                             cycleLabel(DvrSettings.effectiveCycleSeconds(
                                     DvrSettings.cycleSeconds(s.segmentMinutes), s.segmentMinutes))));
@@ -175,6 +218,21 @@ public class SettingsActivity extends Activity {
                 case ACTION_TEST_OVERLAY:
                     rowValues[i].setText("›");
                     break;
+                case DvrSettings.UPLOAD:
+                    rowValues[i].setText(DvrSettings.UPLOAD_NAMES[s.uploadMode]);
+                    break;
+                case DvrSettings.UPLOAD_NETWORK:
+                    rowValues[i].setText(s.uploadAnyNetwork ? "Any network" : "Unmetered only");
+                    break;
+                case TEXT_UPLOAD_URL:
+                    rowValues[i].setText(s.uploadUrl.isEmpty() ? "Not set" : s.uploadUrl);
+                    break;
+                case TEXT_UPLOAD_TOKEN:
+                    rowValues[i].setText(s.uploadToken.isEmpty() ? "Not set" : "Set");
+                    break;
+                case INFO_UPLOAD_STATUS:
+                    rowValues[i].setText(DvrSettings.prefs(this).getString(UploadWorker.PREF_STATUS, "Not run yet"));
+                    break;
                 default:
                     break;
             }
@@ -183,7 +241,7 @@ public class SettingsActivity extends Activity {
 
     private static String rowCaption(int row) {
         switch (row) {
-            case DvrSettings.SEGMENT: return "Segment / crash clip";
+            case DvrSettings.SEGMENT: return "Segment / footage kept";
             case DvrSettings.CODEC: return "Codec";
             case DvrSettings.STORAGE: return "Storage";
             case DvrSettings.QUOTA: return "Loop quota";
@@ -192,12 +250,18 @@ public class SettingsActivity extends Activity {
             case DvrSettings.REVERSE_LAYOUT: return "Reverse layout";
             case DvrSettings.REVERSE_HOLD: return "Hold after reverse";
             case ACTION_TEST_OVERLAY: return "Show overlay now (test)";
+            case DvrSettings.UPLOAD: return "Upload to server";
+            case DvrSettings.UPLOAD_NETWORK: return "Upload over";
+            case TEXT_UPLOAD_URL: return "Server URL";
+            case TEXT_UPLOAD_TOKEN: return "Upload token";
+            case INFO_UPLOAD_STATUS: return "Upload status";
             default: return "";
         }
     }
 
-    /** e.g. 60 -> "1 min". Never fractional, because the value is a whole-clip count. */
+    /** e.g. 10800 -> "3 h", 360 -> "6 min". Never fractional, because the value is a whole-clip count. */
     private static String cycleLabel(int seconds) {
+        if (seconds % 3600 == 0) return String.format(Locale.US, "%d h", seconds / 3600);
         return seconds % 60 == 0
                 ? String.format(Locale.US, "%d min", seconds / 60)
                 : seconds + "s";
