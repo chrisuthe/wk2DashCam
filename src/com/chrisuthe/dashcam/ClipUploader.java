@@ -19,7 +19,7 @@ import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
- * Pushes closed clips to the clip server (server/dashcam_server.py) in resumable chunks.
+ * Pushes closed clips to the clip server (github.com/chrisuthe/dashcam-clip-server) in resumable chunks.
  * Chunks keep each request small enough for a reverse proxy's body limits and let a
  * dropped connection pick up where it stopped. Plain java.io and java.net only, so it
  * can be exercised off-device.
