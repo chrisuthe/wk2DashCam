@@ -17,6 +17,7 @@ indexes the related head-unit work.
 - A floating reverse view that replaces the stock one.
 - A settings screen for the recorder.
 - Upload of clips to a self-hosted server.
+- An optional TeslaCam format, so the usual TeslaCam viewers open the clips as they are.
 
 [SPEC.md](SPEC.md) has the full design and the milestones still open.
 
@@ -31,6 +32,37 @@ module that runs inside the vendor service `com.syu.ms` on a rooted unit:
   picture. Without that answer SyuBridge puts the stock reverse view back.
 
 Recording and live preview work without SyuBridge or root.
+
+## TeslaCam format
+
+**TeslaCam format** in the settings switches recording and upload to the folder layout
+and file format that TeslaCam tools read ([teslacam-browser](https://github.com/BobStrogg/teslacam-browser),
+[Sentry Studio](https://github.com/Sentry-Six/Sentry-Six),
+[tesla_dashcam](https://github.com/ehendrix23/tesla_dashcam)). It applies the next time
+recording starts.
+
+```
+<storage>/dvr/TeslaCam/
+  RecentClips/2026-12-07/2026-12-07_15-37-00-front.mp4
+  SavedClips/2026-12-07_15-41-12/{event.json, 2026-12-07_15-40-00-front.mp4, ...}
+```
+
+- Cameras are named `front`, `back`, `left_repeater` and `right_repeater`. Every camera
+  of a segment carries the same stamp and rotates at the same moment, since the tools
+  group cameras by it. A camera that starts mid-segment joins at the next boundary.
+- A segment still records as fragmented MP4, in `.dashcam-recording/` beside `TeslaCam/`,
+  so a power cut keeps it. When it closes it is rewritten as a standard MP4 and moved
+  into the tree; a recording left behind by a power cut is finished on the next start.
+- **Lock clip** saves the previous and the current segment of every camera into one
+  event folder with an `event.json`. The folder gets its `event.json` once the current
+  segment has closed.
+- The loop quota and the retention count delete whole segments, oldest first.
+- Use H.264. H.265 clips play in Sentry Studio and tesla_dashcam but not everywhere.
+- Not written yet: GPS position in `event.json`, `thumb.png`, and the SEI telemetry
+  that some viewers overlay. Clips recorded in the plain layout are left as they are.
+
+The clip server mirrors the same tree under `clips/TeslaCam`, so a viewer can be pointed
+at that folder read-only.
 
 ## Clip server
 
@@ -49,9 +81,10 @@ python3 -m unittest test_dashcam_server     # the server's own tests
   the proxy carry TLS; in Nginx Proxy Manager a proxy host to `<host>:8080` is enough.
 - Every request except `/healthz` needs the token, so the app sends it with each chunk.
   Use the `https://` address anywhere outside the LAN.
-- Clips land in `clips/loop` and `clips/locked`. `DASHCAM_LOOP_QUOTA_GB` caps the loop
-  folder; locked clips are never deleted.
-- `GET /clips` with the token lists what the server holds.
+- Clips land in `clips/loop` and `clips/locked`, or under `clips/TeslaCam` in the
+  TeslaCam format. `DASHCAM_LOOP_QUOTA_GB` caps the loop folder and, separately,
+  `TeslaCam/RecentClips`; locked clips and saved events are never deleted.
+- `GET /clips` and `GET /files` with the token list what the server holds.
 
 In the app's settings, set **Server URL** and **Upload token**, then pick **Locked
 clips** or **All clips** under **Upload to server**. Uploads run while the dash cam
@@ -64,7 +97,7 @@ With the Android SDK installed (`ANDROID_HOME`, default `~/Android/Sdk`):
 
 ```sh
 ./build.sh          # javac + d8 + aapt2, writes dashcam.apk signed with a local debug key
-./gradlew test      # unit tests for the fMP4 writer, clip store, settings and uploader
+./gradlew test      # unit tests for the MP4 code, clip stores, segment clock, settings and uploader
 ```
 
 The project also opens in Android Studio through the Gradle files.
