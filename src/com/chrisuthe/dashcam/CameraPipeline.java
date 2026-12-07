@@ -312,8 +312,10 @@ final class CameraPipeline {
                 failed -> cam.post(() -> onRecorderFailed(failed)));
             recorder = r;
             DvrSettings s = session.settings;
-            VideoStamp stamp = s.stampTime
-                ? new VideoStamp(s.stampPosition, displayAspect / gridAspect, TimeZone.getDefault()) : null;
+            VideoStamp stamp = s.stampTime || s.stampSpeed != VideoStamp.SPEED_OFF
+                ? new VideoStamp(s.stampPosition, displayAspect / gridAspect, TimeZone.getDefault(),
+                    s.stampTime, s.stampSpeed, session.speed)
+                : null;
             tee.setEncoder(r.getInputSurface(), stamp, () -> cam.post(() -> onRecorderFailed(r)));
         } catch (Throwable t) {
             Log.e(TAG, role.label + " encoder start failed", t);

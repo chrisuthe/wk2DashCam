@@ -1,5 +1,6 @@
 package com.chrisuthe.dashcam;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.graphics.Color;
@@ -40,6 +41,7 @@ public class SettingsActivity extends Activity {
     private static final int AREA_VIDEO_OVERLAY = 201;
     private static final int AREA_REVERSE = 202;
     private static final int AREA_UPLOAD = 203;
+    private static final int REQ_LOCATION = 1;
 
     /** One entry per row, in display order. */
     private static final int[] ROWS = {
@@ -52,6 +54,7 @@ public class SettingsActivity extends Activity {
             DvrSettings.AUTOSTART,
             AREA_VIDEO_OVERLAY,
             DvrSettings.STAMP_TIME,
+            DvrSettings.STAMP_SPEED,
             DvrSettings.STAMP_POSITION,
             AREA_REVERSE,
             DvrSettings.REVERSE,
@@ -186,7 +189,12 @@ public class SettingsActivity extends Activity {
                 Toast.makeText(this, "Applies the next time recording starts", Toast.LENGTH_SHORT).show();
             }
         }
-        if (row == DvrSettings.STAMP_TIME || row == DvrSettings.STAMP_POSITION) {
+        if (row == DvrSettings.STAMP_SPEED
+                && DvrSettings.load(this).stampSpeed != VideoStamp.SPEED_OFF && !SpeedSource.permitted(this)) {
+            // Speed comes from GPS. The value row shows whether this was granted.
+            requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, REQ_LOCATION);
+        } else if (row == DvrSettings.STAMP_TIME || row == DvrSettings.STAMP_SPEED
+                || row == DvrSettings.STAMP_POSITION) {
             Toast.makeText(this, "Applies the next time recording starts", Toast.LENGTH_SHORT).show();
         }
         if (row == DvrSettings.REVERSE && !Settings.canDrawOverlays(this)) {
@@ -194,6 +202,15 @@ public class SettingsActivity extends Activity {
                     Toast.LENGTH_LONG).show();
         }
         refreshValues();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        if (requestCode != REQ_LOCATION) return;
+        refreshValues();
+        Toast.makeText(this, SpeedSource.permitted(this)
+                ? "Applies the next time recording starts"
+                : "Without location permission the speed shows as --", Toast.LENGTH_LONG).show();
     }
 
     private void editText(int row) {
@@ -226,6 +243,11 @@ public class SettingsActivity extends Activity {
             switch (ROWS[i]) {
                 case DvrSettings.STAMP_TIME:
                     rowValues[i].setText(s.stampTime ? "ON" : "OFF");
+                    break;
+                case DvrSettings.STAMP_SPEED:
+                    rowValues[i].setText(VideoStamp.SPEED_NAMES[s.stampSpeed]
+                            + (s.stampSpeed != VideoStamp.SPEED_OFF && !SpeedSource.permitted(this)
+                                    ? " (no location permission)" : ""));
                     break;
                 case DvrSettings.STAMP_POSITION:
                     rowValues[i].setText(VideoStamp.POSITION_NAMES[s.stampPosition]);
@@ -303,6 +325,7 @@ public class SettingsActivity extends Activity {
             case TEXT_UPLOAD_TOKEN: return "Upload token";
             case INFO_UPLOAD_STATUS: return "Upload status";
             case DvrSettings.STAMP_TIME: return "Date & time";
+            case DvrSettings.STAMP_SPEED: return "Speed (GPS)";
             case DvrSettings.STAMP_POSITION: return "Position";
             case AREA_RECORDING: return "RECORDING";
             case AREA_VIDEO_OVERLAY: return "VIDEO OVERLAY";

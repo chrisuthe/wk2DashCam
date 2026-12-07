@@ -1,6 +1,7 @@
 package com.chrisuthe.dashcam;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import android.graphics.Bitmap;
@@ -23,14 +24,19 @@ public class VideoStampTest {
     private static final long WHEN = 1796679425000L;
 
     private static VideoStamp stamp(int position, float pixelAspect) {
-        return new VideoStamp(position, pixelAspect, CHICAGO);
+        return new VideoStamp(position, pixelAspect, CHICAGO, true, VideoStamp.SPEED_OFF, null);
+    }
+
+    private static VideoStamp speedStamp(boolean time, int unit, float[] mps) {
+        return new VideoStamp(VideoStamp.BOTTOM_LEFT, 1f, CHICAGO, time, unit, () -> mps[0]);
     }
 
     @Test
     public void textIsLocalDateAndTime() {
         assertEquals("2026-12-07 15:37:05", stamp(VideoStamp.BOTTOM_LEFT, 1f).text(WHEN));
         assertEquals("2026-12-07 21:37:05",
-            new VideoStamp(VideoStamp.BOTTOM_LEFT, 1f, TimeZone.getTimeZone("UTC")).text(WHEN));
+            new VideoStamp(VideoStamp.BOTTOM_LEFT, 1f, TimeZone.getTimeZone("UTC"), true, VideoStamp.SPEED_OFF, null)
+                .text(WHEN));
     }
 
     @Test
@@ -153,6 +159,89 @@ public class VideoStampTest {
         }
         assertTrue(white && black);
         assertEquals(0, b.getPixel(0, 0));
+    }
+
+    @Test
+    public void speedConvertsAndRounds() {
+        // 29.0576 m/s is 65 mph and 104.6 km/h.
+        assertEquals(65, VideoStamp.displaySpeed(29.0576f, VideoStamp.SPEED_MPH));
+        assertEquals(105, VideoStamp.displaySpeed(29.0576f, VideoStamp.SPEED_KMH));
+        assertEquals(36, VideoStamp.displaySpeed(10f, VideoStamp.SPEED_KMH));
+        assertEquals(22, VideoStamp.displaySpeed(10f, VideoStamp.SPEED_MPH));
+    }
+
+    @Test
+    public void parkedJitterReadsAsZeroAndNonsenseAsNoReading() {
+        assertEquals(0, VideoStamp.displaySpeed(0.3f, VideoStamp.SPEED_MPH));
+        assertEquals(1, VideoStamp.displaySpeed(0.5f, VideoStamp.SPEED_MPH));
+        assertEquals(-1, VideoStamp.displaySpeed(Float.NaN, VideoStamp.SPEED_MPH));
+        assertEquals(-1, VideoStamp.displaySpeed(-1f, VideoStamp.SPEED_KMH));
+        assertEquals(999, VideoStamp.displaySpeed(5000f, VideoStamp.SPEED_KMH));
+    }
+
+    @Test
+    public void speedFollowsTheTimeInAFixedWidth() {
+        float[] mps = {29.0576f};
+        VideoStamp s = speedStamp(true, VideoStamp.SPEED_MPH, mps);
+        assertEquals("2026-12-07 15:37:05   65 mph", s.text(WHEN));
+        mps[0] = 2.2352f;
+        assertEquals("2026-12-07 15:37:05    5 mph", s.text(WHEN));
+        mps[0] = Float.NaN;
+        assertEquals("2026-12-07 15:37:05   -- mph", s.text(WHEN));
+    }
+
+    @Test
+    public void speedAloneWhenTheTimeIsOff() {
+        float[] mps = {27.7778f};
+        assertEquals("100 km/h", speedStamp(false, VideoStamp.SPEED_KMH, mps).text(WHEN));
+    }
+
+    @Test
+    public void missingReaderShowsNoReading() {
+        VideoStamp s = new VideoStamp(VideoStamp.BOTTOM_LEFT, 1f, CHICAGO, false, VideoStamp.SPEED_MPH, null);
+        assertEquals(" -- mph", s.text(WHEN));
+    }
+
+    @Test
+    public void textIsRebuiltOnlyWhenWhatItShowsChanges() {
+        float[] mps = {10f};
+        VideoStamp s = speedStamp(true, VideoStamp.SPEED_MPH, mps);
+        assertEquals("2026-12-07 15:37:05   22 mph", s.textIfChanged(WHEN));
+        assertNull(s.textIfChanged(WHEN + 400));
+        mps[0] = 10.05f;
+        assertNull("same whole mph", s.textIfChanged(WHEN + 500));
+        mps[0] = 11f;
+        assertEquals("2026-12-07 15:37:05   25 mph", s.textIfChanged(WHEN + 600));
+        assertEquals("2026-12-07 15:37:06   25 mph", s.textIfChanged(WHEN + 1000));
+        mps[0] = Float.NaN;
+        assertEquals("2026-12-07 15:37:06   -- mph", s.textIfChanged(WHEN + 1100));
+    }
+
+    @Test
+    public void speedOnlyTextIgnoresTheClock() {
+        float[] mps = {10f};
+        VideoStamp s = speedStamp(false, VideoStamp.SPEED_MPH, mps);
+        assertEquals(" 22 mph", s.textIfChanged(WHEN));
+        assertNull(s.textIfChanged(WHEN + 5000));
+    }
+
+    @Test
+    public void bitmapIsWideEnoughForTimeAndSpeed() {
+        float[] mps = {246.7f};
+        VideoStamp s = speedStamp(true, VideoStamp.SPEED_KMH, mps);
+        Bitmap b = s.newBitmap(1080);
+        s.paint(b, "8888-88-88 88:88:88  888 km/h");
+        int[] box = inkBox(b);
+        assertTrue(box[0] > 0 && box[2] < b.getWidth() - 1);
+        assertTrue(b.getWidth() > stamp(VideoStamp.BOTTOM_LEFT, 1f).newBitmap(1080).getWidth());
+    }
+
+    @Test
+    public void staleFixIsNoReading() {
+        assertEquals(12f, SpeedSource.reading(12f, 0), 0);
+        assertEquals(12f, SpeedSource.reading(12f, SpeedSource.STALE_MS), 0);
+        assertTrue(Float.isNaN(SpeedSource.reading(12f, SpeedSource.STALE_MS + 1)));
+        assertTrue(Float.isNaN(SpeedSource.reading(Float.NaN, 100)));
     }
 
     /** left, top, right, bottom of the non-transparent pixels; right < left when there are none. */

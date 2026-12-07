@@ -12,7 +12,7 @@ final class DvrSettings {
     static final int SEGMENT = 0, CODEC = 1, STORAGE = 2, QUOTA = 3, AUTOSTART = 4;
     static final int REVERSE = 5, REVERSE_LAYOUT = 6, REVERSE_HOLD = 7;
     static final int UPLOAD = 8, UPLOAD_NETWORK = 9, TESLACAM = 10;
-    static final int STAMP_TIME = 11, STAMP_POSITION = 12;
+    static final int STAMP_TIME = 11, STAMP_POSITION = 12, STAMP_SPEED = 13;
 
     static final int UPLOAD_OFF = 0, UPLOAD_LOCKED = 1, UPLOAD_ALL = 2;
     static final String[] UPLOAD_NAMES = {"Off", "Locked clips", "All clips"};
@@ -47,6 +47,8 @@ final class DvrSettings {
     /** Burn the date and time into each recording. */
     final boolean stampTime;
     final int stampPosition;
+    /** One of VideoStamp.SPEED_*: the unit of the speed burned in, or off. */
+    final int stampSpeed;
 
     private DvrSettings(SharedPreferences sp) {
         segmentMinutes = sp.getInt("dvr_segment_min", 1);
@@ -66,6 +68,8 @@ final class DvrSettings {
         stampTime = sp.getBoolean("stamp_time", false);
         int pos = sp.getInt("stamp_position", VideoStamp.BOTTOM_LEFT);
         stampPosition = pos >= 0 && pos < VideoStamp.POSITION_NAMES.length ? pos : VideoStamp.BOTTOM_LEFT;
+        int unit = sp.getInt("stamp_speed", VideoStamp.SPEED_OFF);
+        stampSpeed = unit >= 0 && unit < VideoStamp.SPEED_NAMES.length ? unit : VideoStamp.SPEED_OFF;
     }
 
     static SharedPreferences prefs(Context ctx) {
@@ -133,6 +137,7 @@ final class DvrSettings {
             case UPLOAD: e.putInt("upload_mode", (s.uploadMode + 1) % UPLOAD_NAMES.length); break;
             case UPLOAD_NETWORK: e.putBoolean("upload_any_network", !s.uploadAnyNetwork); break;
             case STAMP_TIME: e.putBoolean("stamp_time", !s.stampTime); break;
+            case STAMP_SPEED: e.putInt("stamp_speed", (s.stampSpeed + 1) % VideoStamp.SPEED_NAMES.length); break;
             case STAMP_POSITION:
                 e.putInt("stamp_position", (s.stampPosition + 1) % VideoStamp.POSITION_NAMES.length);
                 break;

@@ -36,7 +36,6 @@ final class StampRenderer {
     private final int aPos;
     private final int aTex;
     private final int texId;
-    private long shownSecond = Long.MIN_VALUE;
 
     StampRenderer(VideoStamp stamp, int surfaceW, int surfaceH) {
         this.stamp = stamp;
@@ -63,10 +62,9 @@ final class StampRenderer {
     void draw(long wallMillis) {
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId);
-        long second = Math.floorDiv(wallMillis, 1000L);
-        if (second != shownSecond) {
-            shownSecond = second;
-            stamp.paint(bitmap, stamp.text(wallMillis));
+        String text = stamp.textIfChanged(wallMillis);
+        if (text != null) {
+            stamp.paint(bitmap, text);
             GLUtils.texSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, bitmap);
         }
         GLES20.glUseProgram(program);

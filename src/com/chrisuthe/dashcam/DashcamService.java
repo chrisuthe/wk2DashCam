@@ -68,6 +68,9 @@ public class DashcamService extends Service {
     };
 
     private CameraManager cameraManager;
+    private SpeedSource speedSource;
+    /** GPS is running for the overlay, so the foreground service has to say it uses location. */
+    private boolean usingLocation;
     private HandlerThread camThread;
     private HandlerThread encThread;
     private Handler cam;
@@ -107,6 +110,7 @@ public class DashcamService extends Service {
         for (CameraInfoModel.Role role : CameraInfoModel.Role.values()) {
             pipelines.put(role, new CameraPipeline(role, cameraManager, cam, enc));
         }
+        speedSource = new SpeedSource(this);
         overlay = new ReverseOverlay(this);
         cameraManager.registerAvailabilityCallback(availCb, cam);
         refreshAssignments();
@@ -180,6 +184,7 @@ public class DashcamService extends Service {
     public void onDestroy() {
         super.onDestroy();
         uploader.stop();
+        speedSource.stop();
         main.removeCallbacks(refreshTask);
         main.removeCallbacks(hideOverlayTask);
         main.removeCallbacks(regrantTask);
@@ -231,6 +236,11 @@ public class DashcamService extends Service {
         }
         DvrSettings settings = DvrSettings.load(this);
         long quota = (long) settings.quotaGb << 30;
+        VideoStamp.SpeedReader speed = null;
+        if (settings.stampSpeed != VideoStamp.SPEED_OFF) {
+            usingLocation = speedSource.start();
+            speed = speedSource;
+        }
         RecordingSession session;
         if (settings.teslaCam) {
             store = null;
@@ -238,11 +248,11 @@ public class DashcamService extends Service {
             // Clips cut off by the last power loss are finished before this run's own.
             tesla.recover();
             session = new RecordingSession(settings, tesla,
-                SegmentClock.onHandler(enc, tesla, settings.segmentMinutes * 60_000L));
+                SegmentClock.onHandler(enc, tesla, settings.segmentMinutes * 60_000L), speed);
         } else {
             tesla = null;
             store = new ClipStore(settings.storageDir(this), quota);
-            session = new RecordingSession(settings, store);
+            session = new RecordingSession(settings, store, speed);
         }
         Log.i(TAG, "Recording to " + settings.storageDir(this) + (settings.teslaCam ? " (TeslaCam layout)" : ""));
         recording = true;
@@ -258,6 +268,8 @@ public class DashcamService extends Service {
         recording = false;
         DvrSettings.prefs(this).edit().putBoolean(PREF_RECORDING, false).apply();
         for (CameraPipeline p : pipelines.values()) p.setRecording(false, null);
+        speedSource.stop();
+        usingLocation = false;
         notifyState();
         updateForeground();
     }
@@ -381,6 +393,17 @@ public class DashcamService extends Service {
             .addAction(new Notification.Action.Builder(null, "Stop", serviceIntent(2, ACTION_STOP)).build())
             .build();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (usingLocation) {
+                try {
+                    startForeground(NOTIFICATION_ID, n,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA | ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
+                    return;
+                } catch (RuntimeException e) {
+                    // The speed readout is not worth the recording; carry on with the camera alone.
+                    Log.w(TAG, "Location refused for the foreground service, speed overlay will show no reading", e);
+                    usingLocation = false;
+                }
+            }
             startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA);
         } else {
             startForeground(NOTIFICATION_ID, n);

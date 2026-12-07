@@ -173,6 +173,21 @@ public class DvrSettingsTest {
     }
 
     @Test
+    public void stampSpeedIsOffByDefaultAndWalksTheUnits() {
+        DvrSettings.prefs(ctx).edit().remove("stamp_speed").apply();
+        assertEquals(VideoStamp.SPEED_OFF, DvrSettings.load(ctx).stampSpeed);
+        DvrSettings.cycle(ctx, DvrSettings.STAMP_SPEED);
+        assertEquals(VideoStamp.SPEED_MPH, DvrSettings.load(ctx).stampSpeed);
+        DvrSettings.cycle(ctx, DvrSettings.STAMP_SPEED);
+        assertEquals(VideoStamp.SPEED_KMH, DvrSettings.load(ctx).stampSpeed);
+        DvrSettings.cycle(ctx, DvrSettings.STAMP_SPEED);
+        assertEquals(VideoStamp.SPEED_OFF, DvrSettings.load(ctx).stampSpeed);
+        DvrSettings.prefs(ctx).edit().putInt("stamp_speed", 7).apply();
+        assertEquals(VideoStamp.SPEED_OFF, DvrSettings.load(ctx).stampSpeed);
+        DvrSettings.prefs(ctx).edit().remove("stamp_speed").apply();
+    }
+
+    @Test
     public void storedStampPositionOutOfRangeFallsBack() {
         DvrSettings.prefs(ctx).edit().putInt("stamp_position", 9).apply();
         assertEquals(VideoStamp.BOTTOM_LEFT, DvrSettings.load(ctx).stampPosition);

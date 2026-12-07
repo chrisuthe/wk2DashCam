@@ -16,7 +16,7 @@ indexes the related head-unit work.
   footage per camera, depending on the segment length.
 - A floating reverse view that replaces the stock one.
 - A settings screen for the recorder.
-- An optional date and time overlay burned into the recordings.
+- An optional date, time and GPS speed overlay burned into the recordings.
 - Upload of clips to a self-hosted server.
 - An optional TeslaCam format, so the usual TeslaCam viewers open the clips as they are.
 
@@ -36,11 +36,20 @@ Recording and live preview work without SyuBridge or root.
 
 ## Video overlay
 
-**Date & time** under **Video overlay** in the settings burns the head unit's local date
-and time into every recording, in the corner chosen under **Position**. It is drawn onto
-the frames on their way to the encoder, so the live previews and the reverse view stay
-clean, and it takes effect the next time recording starts. It is off by default; TeslaCam
-viewers show the time from the file names on their own.
+The **Video overlay** settings burn text into every recording, in the corner chosen under
+**Position**:
+
+- **Date & time**: the head unit's local date and time.
+- **Speed (GPS)**: road speed in mph or km/h. It reads `--` until GPS has a fix, and
+  whenever the fix is more than a few seconds old.
+
+Both are off by default and take effect the next time recording starts. The text is drawn
+onto the frames on their way to the encoder, so the live previews and the reverse view
+stay clean. TeslaCam viewers show the time from the file names on their own.
+
+Speed needs the location permission, which the settings screen asks for when it is turned
+on. For recordings that start on boot, without the app being opened, set the app's
+location permission to **Allow all the time** in Android's settings.
 
 ## TeslaCam format
 
