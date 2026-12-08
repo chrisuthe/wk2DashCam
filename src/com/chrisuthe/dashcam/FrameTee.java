@@ -1,5 +1,7 @@
 package com.chrisuthe.dashcam;
 
+import android.graphics.Bitmap;
+import android.graphics.Matrix;
 import android.graphics.SurfaceTexture;
 import android.opengl.EGL14;
 import android.opengl.EGLConfig;
@@ -264,6 +266,41 @@ final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
             Log.w(TAG, name + " video overlay failed, carrying on without it", e);
             slot.renderer = null;
             slot.failed = true;
+        }
+    }
+
+    /**
+     * A still of the latest frame, width pixels wide at displayAspect, without the overlay.
+     * done gets null when there is no picture yet; it runs on the GL thread.
+     */
+    void snapshot(int width, float displayAspect, Consumer<Bitmap> done) {
+        if (!gl.post(() -> done.accept(grab(width, displayAspect)))) done.accept(null);
+    }
+
+    private Bitmap grab(int width, float displayAspect) {
+        if (released || frames == 0 || !signalLive) return null;
+        int height = Math.max(2, Math.round(width / displayAspect));
+        EGLSurface still = EGL14.eglCreatePbufferSurface(display, config,
+            new int[]{EGL14.EGL_WIDTH, width, EGL14.EGL_HEIGHT, height, EGL14.EGL_NONE}, 0);
+        if (still == EGL14.EGL_NO_SURFACE) return null;
+        try {
+            draw(still);
+            ByteBuffer px = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.nativeOrder());
+            GLES20.glReadPixels(0, 0, width, height, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, px);
+            Bitmap upsideDown = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+            upsideDown.copyPixelsFromBuffer(px);
+            // GL reads rows from the bottom up.
+            Matrix flip = new Matrix();
+            flip.preScale(1f, -1f);
+            Bitmap upright = Bitmap.createBitmap(upsideDown, 0, 0, width, height, flip, false);
+            upsideDown.recycle();
+            return upright;
+        } catch (RuntimeException e) {
+            Log.w(TAG, name + " snapshot failed", e);
+            return null;
+        } finally {
+            makeIdleCurrent();
+            EGL14.eglDestroySurface(display, still);
         }
     }
 

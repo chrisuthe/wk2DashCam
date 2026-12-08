@@ -1,5 +1,6 @@
 package com.chrisuthe.dashcam;
 
+import android.graphics.Bitmap;
 import android.graphics.SurfaceTexture;
 import android.hardware.camera2.CameraAccessException;
 import android.hardware.camera2.CameraCaptureSession;
@@ -19,6 +20,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.TimeZone;
+import java.util.function.Consumer;
 
 /**
  * One role's camera, owned by the service. The camera stays open while any preview is
@@ -142,6 +144,17 @@ final class CameraPipeline {
             stampPosition = s.stampPosition;
             stampSpeedReader = speed;
             if (tee != null) applyOverlay();
+        });
+    }
+
+    /** A still of the current picture for an event's thumbnail; done gets null without one. */
+    void snapshot(int width, Consumer<Bitmap> done) {
+        cam.post(() -> {
+            if (tee == null || signalLost) {
+                done.accept(null);
+                return;
+            }
+            tee.snapshot(width, external ? (float) size.getWidth() / size.getHeight() : ANALOG_DISPLAY_ASPECT, done);
         });
     }
 

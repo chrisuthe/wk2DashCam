@@ -45,6 +45,7 @@ final class TeslaCamStore {
     static final Pattern CLIP_NAME = Pattern.compile(
         "(" + STAMP + ")-(front|back|left_repeater|right_repeater|left_pillar|right_pillar)\\.mp4");
     private static final String EVENT_SUFFIX = ".event";
+    static final String THUMB = "thumb.png";
 
     /** A lock whose clips are not all finished yet. */
     private static final class Event {
@@ -193,14 +194,14 @@ final class TeslaCamStore {
 
     /**
      * Saves the previous and the current segment of every camera into one event folder
-     * named by the moment of the lock. Returns false when there is nothing to save.
+     * named by the moment of the lock. Returns that folder, or null when there is nothing to save.
      */
-    synchronized boolean lockEvent(long wallMs, String reason, String cameraIndex, GpsFix place) {
+    synchronized File lockEvent(long wallMs, String reason, String cameraIndex, GpsFix place) {
         Set<String> stamps = new HashSet<>();
         if (previous != null) stamps.add(previous);
         if (current != null) stamps.add(current);
         for (Event e : pending) stamps.removeAll(e.stamps);
-        if (stamps.isEmpty()) return false;
+        if (stamps.isEmpty()) return null;
 
         long t = wallMs;
         File dir = new File(savedDir, stamp(t));
@@ -210,7 +211,7 @@ final class TeslaCamStore {
         }
         if (!dir.mkdirs()) {
             Log.w(TAG, "Could not create " + dir);
-            return false;
+            return null;
         }
         String json = eventJson(wallMs, reason, cameraIndex, place);
         Event event = new Event(dir, stamps, json);
@@ -226,7 +227,24 @@ final class TeslaCamStore {
         moveIntoEvent(event);
         completeEvents();
         Log.i(TAG, "Locked " + stamps + " into " + dir.getName());
-        return true;
+        return dir;
+    }
+
+    /**
+     * Writes an event's thumb.png. It lands whole, through a temporary name, and only into a
+     * folder that still exists, since the event may have been pruned meanwhile.
+     */
+    synchronized boolean writeThumb(File eventDir, byte[] png) {
+        if (!eventDir.isDirectory()) return false;
+        File tmp = new File(eventDir, THUMB + ".tmp");
+        try {
+            Files.write(tmp.toPath(), png);
+            if (tmp.renameTo(new File(eventDir, THUMB))) return true;
+        } catch (IOException e) {
+            Log.w(TAG, "Could not write thumbnail for " + eventDir.getName(), e);
+        }
+        tmp.delete();
+        return false;
     }
 
     /**
