@@ -13,6 +13,8 @@ final class DvrSettings {
     static final int REVERSE = 5, REVERSE_LAYOUT = 6, REVERSE_HOLD = 7;
     static final int UPLOAD = 8, UPLOAD_NETWORK = 9, TESLACAM = 10;
     static final int STAMP_TIME = 11, STAMP_POSITION = 12, STAMP_SPEED = 13, DRIVE_DATA = 14;
+    /** One per role, in the order of CameraInfoModel.Role. */
+    static final int ROTATE_FRONT = 15, ROTATE_REAR = 16, ROTATE_LEFT = 17, ROTATE_RIGHT = 18;
 
     static final int UPLOAD_OFF = 0, UPLOAD_LOCKED = 1, UPLOAD_ALL = 2;
     static final String[] UPLOAD_NAMES = {"Off", "Locked clips", "All clips"};
@@ -51,6 +53,8 @@ final class DvrSettings {
     final int stampPosition;
     /** One of VideoStamp.SPEED_*: the unit of the speed burned in, or off. */
     final int stampSpeed;
+    /** Degrees each role's picture is turned clockwise, indexed by the role's ordinal. */
+    private final int[] rotation = new int[CameraInfoModel.Role.values().length];
 
     private DvrSettings(SharedPreferences sp) {
         segmentMinutes = sp.getInt("dvr_segment_min", 1);
@@ -73,6 +77,26 @@ final class DvrSettings {
         stampPosition = pos >= 0 && pos < VideoStamp.POSITION_NAMES.length ? pos : VideoStamp.BOTTOM_LEFT;
         int unit = sp.getInt("stamp_speed", VideoStamp.SPEED_OFF);
         stampSpeed = unit >= 0 && unit < VideoStamp.SPEED_NAMES.length ? unit : VideoStamp.SPEED_OFF;
+        for (CameraInfoModel.Role role : CameraInfoModel.Role.values()) {
+            int degrees = sp.getInt(rotationKey(role), 0);
+            rotation[role.ordinal()] = degrees == 90 || degrees == 180 || degrees == 270 ? degrees : 0;
+        }
+    }
+
+    /** 0, 90, 180 or 270: how far the role's picture is turned clockwise. */
+    int rotation(CameraInfoModel.Role role) {
+        return rotation[role.ordinal()];
+    }
+
+    static final String ROTATION_KEY_PREFIX = "rotation_";
+
+    private static String rotationKey(CameraInfoModel.Role role) {
+        return ROTATION_KEY_PREFIX + role.name();
+    }
+
+    /** The role a ROTATE_* setting belongs to. */
+    static CameraInfoModel.Role rotationRole(int which) {
+        return CameraInfoModel.Role.values()[which - ROTATE_FRONT];
     }
 
     static SharedPreferences prefs(Context ctx) {
@@ -145,6 +169,14 @@ final class DvrSettings {
             case STAMP_POSITION:
                 e.putInt("stamp_position", (s.stampPosition + 1) % VideoStamp.POSITION_NAMES.length);
                 break;
+            case ROTATE_FRONT:
+            case ROTATE_REAR:
+            case ROTATE_LEFT:
+            case ROTATE_RIGHT: {
+                CameraInfoModel.Role role = rotationRole(which);
+                e.putInt(rotationKey(role), (s.rotation(role) + 90) % 360);
+                break;
+            }
             default: break;
         }
         e.apply();

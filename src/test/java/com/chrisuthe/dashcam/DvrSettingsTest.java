@@ -211,4 +211,19 @@ public class DvrSettingsTest {
         assertEquals(VideoStamp.BOTTOM_LEFT, DvrSettings.load(ctx).stampPosition);
         DvrSettings.prefs(ctx).edit().remove("stamp_position").apply();
     }
+
+    @Test
+    public void rotationTurnsEachCameraByQuarterTurnsOnItsOwn() {
+        DvrSettings.prefs(ctx).edit().remove("rotation_FRONT").remove("rotation_REAR").apply();
+        assertEquals(0, DvrSettings.load(ctx).rotation(CameraInfoModel.Role.FRONT));
+        for (int degrees : new int[]{90, 180, 270, 0}) {
+            DvrSettings.cycle(ctx, DvrSettings.ROTATE_FRONT);
+            assertEquals(degrees, DvrSettings.load(ctx).rotation(CameraInfoModel.Role.FRONT));
+            assertEquals(0, DvrSettings.load(ctx).rotation(CameraInfoModel.Role.REAR));
+        }
+        // Anything else stored would leave the encoder sized for the wrong shape.
+        DvrSettings.prefs(ctx).edit().putInt("rotation_REAR", 45).apply();
+        assertEquals(0, DvrSettings.load(ctx).rotation(CameraInfoModel.Role.REAR));
+        DvrSettings.prefs(ctx).edit().remove("rotation_REAR").apply();
+    }
 }

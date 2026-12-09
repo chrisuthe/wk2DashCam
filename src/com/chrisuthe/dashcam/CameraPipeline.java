@@ -59,6 +59,10 @@ final class CameraPipeline {
     private int stampSpeed;
     private int stampPosition;
     private VideoStamp.SpeedReader stampSpeedReader;
+    // Degrees the picture is turned clockwise, for a camera mounted on its side or upside down.
+    private int rotation;
+    // What the settings ask for; rotation lags it while a recorder holds the other shape.
+    private int wantedRotation;
     private boolean recordWanted;
     private RecordingSession session;
 
@@ -147,6 +151,37 @@ final class CameraPipeline {
         });
     }
 
+    /**
+     * Turns the picture clockwise by 0, 90, 180 or 270 degrees, in the recording and on every
+     * preview. Going to or from a quarter turn changes the picture's shape, which a running
+     * recorder is sized for, so that waits until the recorder is gone.
+     */
+    void setRotation(int degrees) {
+        cam.post(() -> {
+            wantedRotation = degrees;
+            applyRotation();
+        });
+    }
+
+    private void applyRotation() {
+        if (wantedRotation == rotation) return;
+        if (recorder != null && sideways(wantedRotation) != sideways(rotation)) return;
+        rotation = wantedRotation;
+        if (tee == null) return;
+        tee.setRotation(rotation);
+        applyOverlay();
+    }
+
+    private static boolean sideways(int degrees) {
+        return degrees % 180 != 0;
+    }
+
+    /** The picture's real width over height, after rotation. Analog differs from its pixel grid. */
+    private float displayAspect() {
+        float aspect = external ? (float) size.getWidth() / size.getHeight() : ANALOG_DISPLAY_ASPECT;
+        return sideways(rotation) ? 1f / aspect : aspect;
+    }
+
     /** A still of the current picture for an event's thumbnail; done gets null without one. */
     void snapshot(int width, Consumer<Bitmap> done) {
         cam.post(() -> {
@@ -154,14 +189,13 @@ final class CameraPipeline {
                 done.accept(null);
                 return;
             }
-            tee.snapshot(width, external ? (float) size.getWidth() / size.getHeight() : ANALOG_DISPLAY_ASPECT, done);
+            tee.snapshot(width, displayAspect(), done);
         });
     }
 
     private void applyOverlay() {
-        float displayAspect = external ? (float) size.getWidth() / size.getHeight() : ANALOG_DISPLAY_ASPECT;
         tee.setStamp(stampOn
-            ? new VideoStamp(stampPosition, displayAspect, TimeZone.getDefault(), stampTime, stampSpeed,
+            ? new VideoStamp(stampPosition, displayAspect(), TimeZone.getDefault(), stampTime, stampSpeed,
                 stampSpeedReader)
             : null);
     }
@@ -282,6 +316,7 @@ final class CameraPipeline {
                             status = live ? null : "Camera off\nNo video from CAM " + targetId;
                             reconcile();
                         }));
+                        tee.setRotation(rotation);
                         applyOverlay();
                         startSession(camera);
                     } catch (Throwable t) {
@@ -364,8 +399,8 @@ final class CameraPipeline {
 
     private void startRecorder() {
         try {
-            final SegmentRecorder r = new SegmentRecorder(role, size,
-                external ? (float) size.getWidth() / size.getHeight() : ANALOG_DISPLAY_ASPECT, frameRate, session, enc,
+            Size picture = sideways(rotation) ? new Size(size.getHeight(), size.getWidth()) : size;
+            final SegmentRecorder r = new SegmentRecorder(role, picture, displayAspect(), frameRate, session, enc,
                 failed -> cam.post(() -> onRecorderFailed(failed)));
             recorder = r;
             tee.setEncoder(r.getInputSurface(), () -> cam.post(() -> onRecorderFailed(r)));
@@ -389,6 +424,7 @@ final class CameraPipeline {
         final SegmentRecorder r = recorder;
         recorder = null;
         tee.clearEncoder(r::stop);
+        applyRotation();
     }
 
     /** Also ends the current segment, so a clip is never left open across an outage. */

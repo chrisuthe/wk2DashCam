@@ -75,6 +75,8 @@ public class DashcamService extends Service {
     private final SharedPreferences.OnSharedPreferenceChangeListener overlayPrefsListener = (sp, key) -> {
         if (key != null && (key.startsWith("stamp_") || key.equals("dvr_drive_data"))) {
             applyOverlay(DvrSettings.load(this));
+        } else if (key != null && key.startsWith(DvrSettings.ROTATION_KEY_PREFIX)) {
+            applyRotation(DvrSettings.load(this));
         }
     };
 
@@ -123,6 +125,7 @@ public class DashcamService extends Service {
             pipelines.put(role, new CameraPipeline(role, cameraManager, cam, enc));
         }
         gps = new GpsSource(this);
+        applyRotation(DvrSettings.load(this));
         applyOverlay(DvrSettings.load(this));
         DvrSettings.prefs(this).registerOnSharedPreferenceChangeListener(overlayPrefsListener);
         overlay = new ReverseOverlay(this);
@@ -246,6 +249,12 @@ public class DashcamService extends Service {
         for (CameraPipeline p : pipelines.values()) p.setOverlay(s, wantSpeed ? gps : null);
         // The foreground service has to declare location before it can use it in the background.
         if (recording && usingLocation != hadLocation) updateForeground();
+    }
+
+    private void applyRotation(DvrSettings s) {
+        for (CameraInfoModel.Role role : CameraInfoModel.Role.values()) {
+            pipelines.get(role).setRotation(s.rotation(role));
+        }
     }
 
     /** Pushes the saved role → camera mapping to the pipelines and retries any that are down. */
