@@ -120,6 +120,7 @@ final class ReverseOverlay implements CameraSlotView.SlotListener {
         for (CameraInfoModel.CamEntry c : cams) {
             if (c.id.equals(rearId)) camera = c.displayAspect();
         }
+        if (DvrSettings.load(service).rotation(CameraInfoModel.Role.REAR) % 180 != 0) camera = 1f / camera;
         // Rear + sides stacks a full-width picture over two half-width ones.
         return layout == LAYOUT_REAR_SIDES ? camera * 2f / 3f : camera;
     }

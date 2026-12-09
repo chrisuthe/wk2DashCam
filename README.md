@@ -16,6 +16,7 @@ indexes the related head-unit work.
   footage per camera, depending on the segment length.
 - A floating reverse view that replaces the stock one.
 - A settings screen for the recorder.
+- Rotation of each camera's picture in quarter turns, for a camera mounted upside down or on its side.
 - An optional date, time and GPS speed overlay, on the previews and burned into the recordings.
 - Optional GPS drive data in each frame, in Tesla's format, so TeslaCam viewers can map the route.
 - Upload of clips to a self-hosted server.
@@ -34,6 +35,15 @@ module that runs inside the vendor service `com.syu.ms` on a rooted unit:
   picture. Without that answer SyuBridge puts the stock reverse view back.
 
 Recording and live preview work without SyuBridge or root.
+
+## Camera rotation
+
+The **Cameras** settings turn each role's picture clockwise by 90°, 180° or 270°, in the
+recordings, the previews and the reverse view. The video overlay stays upright.
+
+180° shows on the next frame, recording or not. 90° and 270° change the picture's shape,
+which a clip cannot do part-way: a camera that is recording keeps its picture as it is and
+turns once recording stops.
 
 ## Video overlay
 

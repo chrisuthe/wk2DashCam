@@ -41,6 +41,7 @@ public class SettingsActivity extends Activity {
     private static final int AREA_VIDEO_OVERLAY = 201;
     private static final int AREA_REVERSE = 202;
     private static final int AREA_UPLOAD = 203;
+    private static final int AREA_CAMERAS = 204;
     private static final int REQ_LOCATION = 1;
 
     /** One entry per row, in display order. */
@@ -53,6 +54,11 @@ public class SettingsActivity extends Activity {
             DvrSettings.STORAGE,
             DvrSettings.QUOTA,
             DvrSettings.AUTOSTART,
+            AREA_CAMERAS,
+            DvrSettings.ROTATE_FRONT,
+            DvrSettings.ROTATE_REAR,
+            DvrSettings.ROTATE_LEFT,
+            DvrSettings.ROTATE_RIGHT,
             AREA_VIDEO_OVERLAY,
             DvrSettings.STAMP_TIME,
             DvrSettings.STAMP_SPEED,
@@ -181,6 +187,12 @@ public class SettingsActivity extends Activity {
             return;
         }
         DvrSettings.cycle(this, row);
+        if (row >= DvrSettings.ROTATE_FRONT && row <= DvrSettings.ROTATE_RIGHT
+                && DvrSettings.load(this).rotation(DvrSettings.rotationRole(row)) % 180 != 0) {
+            // A sideways picture has another shape, which a clip cannot change part-way.
+            Toast.makeText(this, "A camera that is recording turns sideways once recording stops",
+                    Toast.LENGTH_SHORT).show();
+        }
         if (row == DvrSettings.TESLACAM || row == DvrSettings.CODEC) {
             DvrSettings now = DvrSettings.load(this);
             if (now.teslaCam && now.hevc) {
@@ -259,6 +271,14 @@ public class SettingsActivity extends Activity {
                 case DvrSettings.STAMP_POSITION:
                     rowValues[i].setText(VideoStamp.POSITION_NAMES[s.stampPosition]);
                     break;
+                case DvrSettings.ROTATE_FRONT:
+                case DvrSettings.ROTATE_REAR:
+                case DvrSettings.ROTATE_LEFT:
+                case DvrSettings.ROTATE_RIGHT: {
+                    int degrees = s.rotation(DvrSettings.rotationRole(ROWS[i]));
+                    rowValues[i].setText(degrees == 0 ? "OFF" : degrees + "°");
+                    break;
+                }
                 case DvrSettings.SEGMENT:
                     // Show the window actually retained, which is rounded to whole clips.
                     rowValues[i].setText(String.format(Locale.US, "%d min / keep %s",
@@ -335,6 +355,11 @@ public class SettingsActivity extends Activity {
             case DvrSettings.STAMP_TIME: return "Date & time";
             case DvrSettings.STAMP_SPEED: return "Speed (GPS)";
             case DvrSettings.STAMP_POSITION: return "Position";
+            case DvrSettings.ROTATE_FRONT: return "Rotate front";
+            case DvrSettings.ROTATE_REAR: return "Rotate rear";
+            case DvrSettings.ROTATE_LEFT: return "Rotate left";
+            case DvrSettings.ROTATE_RIGHT: return "Rotate right";
+            case AREA_CAMERAS: return "CAMERAS";
             case AREA_RECORDING: return "RECORDING";
             case AREA_VIDEO_OVERLAY: return "VIDEO OVERLAY";
             case AREA_REVERSE: return "REVERSE VIEW";

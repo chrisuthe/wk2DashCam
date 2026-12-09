@@ -47,9 +47,10 @@ final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
         "attribute vec4 aPos;\n"
         + "attribute vec4 aTex;\n"
         + "uniform mat4 uTexMatrix;\n"
+        + "uniform mat2 uTurn;\n"
         + "varying vec2 vTex;\n"
         + "void main() {\n"
-        + "  gl_Position = aPos;\n"
+        + "  gl_Position = vec4(uTurn * aPos.xy, 0.0, 1.0);\n"
         + "  vTex = (uTexMatrix * aTex).xy;\n"
         + "}\n";
     private static final String FRAGMENT_SHADER =
@@ -78,6 +79,8 @@ final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
     private final Handler gl;
     private final FloatBuffer quad;
     private final float[] texMatrix = new float[16];
+    // Turns the quad's corners, which still cover the target after any quarter turn.
+    private final float[] turn = {1f, 0f, 0f, 1f};
 
     // GL-thread state.
     private EGLDisplay display = EGL14.EGL_NO_DISPLAY;
@@ -118,6 +121,7 @@ final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
     private int aPos;
     private int aTex;
     private int uTexMatrix;
+    private int uTurn;
     private int texId;
     private SurfaceTexture cameraTex;
     private boolean released;
@@ -224,6 +228,23 @@ final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
             } else {
                 onEncoderLost = onLost;
             }
+        });
+    }
+
+    /**
+     * Turns the picture clockwise by 0, 90, 180 or 270 degrees on every surface. A quarter
+     * turn swaps width and height, so the surfaces have to be shaped for it by the caller.
+     */
+    void setRotation(int degrees) {
+        gl.post(() -> {
+            int quarters = degrees / 90 & 3;
+            float cos = quarters == 0 ? 1f : quarters == 2 ? -1f : 0f;
+            float sin = quarters == 1 ? 1f : quarters == 3 ? -1f : 0f;
+            // Column-major, and negated for clockwise: GL's y axis points up.
+            turn[0] = cos;
+            turn[1] = -sin;
+            turn[2] = sin;
+            turn[3] = cos;
         });
     }
 
@@ -433,6 +454,7 @@ final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
         aPos = GLES20.glGetAttribLocation(program, "aPos");
         aTex = GLES20.glGetAttribLocation(program, "aTex");
         uTexMatrix = GLES20.glGetUniformLocation(program, "uTexMatrix");
+        uTurn = GLES20.glGetUniformLocation(program, "uTurn");
 
         int[] tex = new int[1];
         GLES20.glGenTextures(1, tex, 0);
@@ -460,6 +482,7 @@ final class FrameTee implements SurfaceTexture.OnFrameAvailableListener {
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texId);
         GLES20.glUniformMatrix4fv(uTexMatrix, 1, false, texMatrix, 0);
+        GLES20.glUniformMatrix2fv(uTurn, 1, false, turn, 0);
         quad.position(0);
         GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 16, quad);
         GLES20.glEnableVertexAttribArray(aPos);
