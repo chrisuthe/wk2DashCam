@@ -23,6 +23,7 @@ final class FragmentedMp4Writer {
     private final FileOutputStream out;
     private final boolean hevc;
     private final ByteArrayOutputStream payload = new ByteArrayOutputStream(1 << 20);
+    private byte[] pendingSei;
     private int[] sizes = new int[64];
     private long[] ticks = new long[64];
     private boolean[] keys = new boolean[64];
@@ -65,13 +66,23 @@ final class FragmentedMp4Writer {
 
     /** data is one Annex B access unit; ptsUs must start near zero and increase. */
     void writeSample(ByteBuffer data, long ptsUs, boolean key) throws IOException {
+        writeSample(data, ptsUs, key, null);
+    }
+
+    /**
+     * As above, with sei, a complete SEI NAL, placed ahead of the frame's first slice, where
+     * H.264 wants it and Tesla's readers look for it. Ignored for H.265, which has no such reader.
+     */
+    void writeSample(ByteBuffer data, long ptsUs, boolean key, byte[] sei) throws IOException {
         byte[] in = new byte[data.remaining()];
         data.duplicate().get(in);
         long tick = Math.max(ptsUs * 9 / 100, lastTick + 1);
         if (count > 0 && (key || payload.size() >= MAX_FRAGMENT_BYTES)) flush(tick);
 
         int before = payload.size();
+        pendingSei = hevc ? null : sei;
         appendNals(in);
+        pendingSei = null;
         int size = payload.size() - before;
         if (size == 0) return;
 
@@ -148,11 +159,20 @@ final class FragmentedMp4Writer {
         if (len == 0) return;
         int type = nalType(in[start]);
         if (hevc ? (type >= 32 && type <= 34) : (type == 7 || type == 8)) return;
+        if (pendingSei != null && type >= 1 && type <= 5) {
+            appendLength(pendingSei.length);
+            payload.write(pendingSei, 0, pendingSei.length);
+            pendingSei = null;
+        }
+        appendLength(len);
+        payload.write(in, start, len);
+    }
+
+    private void appendLength(int len) {
         payload.write(len >>> 24);
         payload.write(len >>> 16);
         payload.write(len >>> 8);
         payload.write(len);
-        payload.write(in, start, len);
     }
 
     private int nalType(byte header) {

@@ -28,6 +28,7 @@ final class SegmentRecorder implements SegmentClock.Member {
     private final ClipStore store;
     private final TeslaCamStore tesla;
     private final SegmentClock clock;
+    private final TeslaSei.Source driveData;
     private final Handler enc;
     private final FailureListener failureListener;
     private final long segmentUs;
@@ -61,6 +62,7 @@ final class SegmentRecorder implements SegmentClock.Member {
         this.store = session.store;
         this.tesla = session.tesla;
         this.clock = session.clock;
+        this.driveData = session.driveData;
         this.enc = enc;
         this.failureListener = failureListener;
         this.segmentUs = settings.segmentMinutes * 60_000_000L;
@@ -216,7 +218,7 @@ final class SegmentRecorder implements SegmentClock.Member {
         try {
             lastPtsUs = pts;
             buf.position(info.offset).limit(info.offset + info.size);
-            writer.writeSample(buf, pts - segStartUs, key);
+            writer.writeSample(buf, pts - segStartUs, key, driveData != null ? driveData.nalForFrame() : null);
             samples++;
         } catch (IOException | RuntimeException e) {
             // Storage pulled or full; the next keyframe starts a fresh segment.

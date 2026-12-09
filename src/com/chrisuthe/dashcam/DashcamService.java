@@ -6,6 +6,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.graphics.Bitmap;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -21,6 +22,8 @@ import android.os.Looper;
 import android.provider.Settings;
 import android.util.Log;
 
+import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -70,11 +73,13 @@ public class DashcamService extends Service {
 
     // Held in a field: SharedPreferences keeps only a weak reference to its listeners.
     private final SharedPreferences.OnSharedPreferenceChangeListener overlayPrefsListener = (sp, key) -> {
-        if (key != null && key.startsWith("stamp_")) applyOverlay(DvrSettings.load(this));
+        if (key != null && (key.startsWith("stamp_") || key.equals("dvr_drive_data"))) {
+            applyOverlay(DvrSettings.load(this));
+        }
     };
 
     private CameraManager cameraManager;
-    private SpeedSource speedSource;
+    private GpsSource gps;
     /** GPS is running for the overlay, so the foreground service has to say it uses location. */
     private boolean usingLocation;
     private HandlerThread camThread;
@@ -84,7 +89,8 @@ public class DashcamService extends Service {
     private boolean recording;
     private StateListener stateListener;
     private ReverseListener reverseListener;
-    private boolean reverse;
+    // Read by the encoder thread for the gear in each frame's drive data.
+    private volatile boolean reverse;
     private boolean reverseConfirmed;
     private ReverseOverlay overlay;
     private UploadWorker uploader;
@@ -116,7 +122,7 @@ public class DashcamService extends Service {
         for (CameraInfoModel.Role role : CameraInfoModel.Role.values()) {
             pipelines.put(role, new CameraPipeline(role, cameraManager, cam, enc));
         }
-        speedSource = new SpeedSource(this);
+        gps = new GpsSource(this);
         applyOverlay(DvrSettings.load(this));
         DvrSettings.prefs(this).registerOnSharedPreferenceChangeListener(overlayPrefsListener);
         overlay = new ReverseOverlay(this);
@@ -193,7 +199,7 @@ public class DashcamService extends Service {
         super.onDestroy();
         uploader.stop();
         DvrSettings.prefs(this).unregisterOnSharedPreferenceChangeListener(overlayPrefsListener);
-        speedSource.stop();
+        gps.stop();
         main.removeCallbacks(refreshTask);
         main.removeCallbacks(hideOverlayTask);
         main.removeCallbacks(regrantTask);
@@ -224,19 +230,20 @@ public class DashcamService extends Service {
     }
 
     /**
-     * Hands the video overlay settings to every camera, and runs GPS for as long as the
-     * speed is shown. The overlay is on the previews too, so this does not wait for recording.
+     * Hands the video overlay settings to every camera, and runs GPS for as long as the speed
+     * is shown or clips carry drive data. The overlay is on the previews too, so this does not
+     * wait for recording.
      */
     private void applyOverlay(DvrSettings s) {
         boolean wantSpeed = s.stampSpeed != VideoStamp.SPEED_OFF;
         boolean hadLocation = usingLocation;
-        if (wantSpeed) {
-            usingLocation = speedSource.start();
+        if (s.wantsGps()) {
+            usingLocation = gps.start();
         } else {
-            speedSource.stop();
+            gps.stop();
             usingLocation = false;
         }
-        for (CameraPipeline p : pipelines.values()) p.setOverlay(s, wantSpeed ? speedSource : null);
+        for (CameraPipeline p : pipelines.values()) p.setOverlay(s, wantSpeed ? gps : null);
         // The foreground service has to declare location before it can use it in the background.
         if (recording && usingLocation != hadLocation) updateForeground();
     }
@@ -266,6 +273,7 @@ public class DashcamService extends Service {
         DvrSettings settings = DvrSettings.load(this);
         long quota = (long) settings.quotaGb << 30;
         applyOverlay(settings);
+        TeslaSei.Source driveData = settings.driveData ? new DriveData(() -> gps.fix(GpsSource.STALE_MS), () -> reverse) : null;
         RecordingSession session;
         if (settings.teslaCam) {
             store = null;
@@ -273,11 +281,11 @@ public class DashcamService extends Service {
             // Clips cut off by the last power loss are finished before this run's own.
             tesla.recover();
             session = new RecordingSession(settings, tesla,
-                SegmentClock.onHandler(enc, tesla, settings.segmentMinutes * 60_000L));
+                SegmentClock.onHandler(enc, tesla, settings.segmentMinutes * 60_000L), driveData);
         } else {
             tesla = null;
             store = new ClipStore(settings.storageDir(this), quota);
-            session = new RecordingSession(settings, store);
+            session = new RecordingSession(settings, store, driveData);
         }
         Log.i(TAG, "Recording to " + settings.storageDir(this) + (settings.teslaCam ? " (TeslaCam layout)" : ""));
         recording = true;
@@ -385,9 +393,39 @@ public class DashcamService extends Service {
         if (!bound) stopSelf();
     }
 
+    // As on a Tesla, the front camera's view, else the next camera with a picture.
+    private static final CameraInfoModel.Role[] THUMB_ORDER = {
+        CameraInfoModel.Role.FRONT, CameraInfoModel.Role.REAR, CameraInfoModel.Role.LEFT, CameraInfoModel.Role.RIGHT,
+    };
+    private static final int THUMB_WIDTH = 320;
+
+    /** Tries the cameras in THUMB_ORDER from index next until one gives a picture. */
+    private void saveThumb(TeslaCamStore store, File event, int next) {
+        if (next >= THUMB_ORDER.length) {
+            Log.i(TAG, "No camera picture for the thumbnail of " + event.getName());
+            return;
+        }
+        pipelines.get(THUMB_ORDER[next]).snapshot(THUMB_WIDTH, still -> {
+            if (still == null) {
+                saveThumb(store, event, next + 1);
+                return;
+            }
+            // PNG encoding takes a moment; keep it off the GL thread, which feeds the encoder.
+            enc.post(() -> {
+                ByteArrayOutputStream png = new ByteArrayOutputStream();
+                still.compress(Bitmap.CompressFormat.PNG, 100, png);
+                still.recycle();
+                store.writeThumb(event, png.toByteArray());
+            });
+        });
+    }
+
     void lockClip() {
         if (recording && tesla != null) {
-            tesla.lockEvent(System.currentTimeMillis(), TeslaCamStore.REASON_MANUAL, "0");
+            File event = tesla.lockEvent(System.currentTimeMillis(), TeslaCamStore.REASON_MANUAL, "0",
+                // The last fix within two minutes, which covers a short GPS dropout.
+                gps.fix(120_000));
+            if (event != null) saveThumb(tesla, event, 0);
             return;
         }
         for (CameraPipeline p : pipelines.values()) p.lockClip();
