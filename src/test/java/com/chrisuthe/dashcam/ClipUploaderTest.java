@@ -43,6 +43,7 @@ public class ClipUploaderTest {
     private FakeServer server;
     private final Set<File> active = new HashSet<>();
     private boolean cancelled;
+    private final List<String> progress = new ArrayList<>();
     private final ClipUploader.Gate gate = new ClipUploader.Gate() {
         @Override
         public boolean cancelled() {
@@ -55,7 +56,8 @@ public class ClipUploaderTest {
         }
 
         @Override
-        public void onUploading(File clip) {
+        public void onUploading(File clip, int done, int total) {
+            progress.add(clip.getName() + ":" + done + "/" + total);
         }
     };
 
@@ -95,6 +97,7 @@ public class ClipUploaderTest {
         ClipUploader.Result r = uploader().pass(true, gate);
         assertEquals(2, r.uploaded);
         assertEquals(0, r.pending);
+        assertEquals(List.of("REAR_20260101_000100.mp4:0/2", "REAR_20260101_000000.mp4:1/2"), progress);
         assertEquals("0123456789", stored("loop/REAR_20260101_000000.mp4"));
         assertEquals("abc", stored("locked/REAR_20260101_000100.mp4"));
         // 10 bytes in 4-byte chunks.
@@ -261,6 +264,12 @@ public class ClipUploaderTest {
         clip(EVENT, "2026-12-07_15-40-00-back.mp4", "b", OLD);
         ClipUploader.Result r = uploader().passTeslaCam(true, gate);
         assertEquals(4, r.uploaded);
+        assertEquals(List.of(
+            "2026-12-07_15-40-00-front.mp4:0/5",
+            "2026-12-07_15-40-00-back.mp4:1/5",
+            "event.json:2/5",
+            "2026-12-07_15-38-00-front.mp4:3/5",
+            "2026-12-07_15-37-00-front.mp4:4/5"), progress);
         assertEquals(List.of(
             EVENT + "2026-12-07_15-40-00-front.mp4", EVENT + "2026-12-07_15-40-00-back.mp4", EVENT + "event.json",
             DAY + "2026-12-07_15-38-00-front.mp4", DAY + "2026-12-07_15-37-00-front.mp4"), puts());

@@ -1,6 +1,11 @@
 package com.chrisuthe.dashcam;
 
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.Context;
+import android.content.Intent;
 import android.net.ConnectivityManager;
 import android.net.NetworkCapabilities;
 import android.os.Handler;
@@ -18,6 +23,8 @@ import java.util.function.Supplier;
 final class UploadWorker {
     private static final String TAG = "WK2Dashcam";
     static final String PREF_STATUS = "upload_status";
+    static final String CHANNEL = "upload";
+    static final int NOTIFICATION_ID = 2;
     private static final long FIRST_PASS_MS = 5_000;
     private static final long IDLE_MS = 30_000;
     private static final long MAX_BACKOFF_MS = 600_000;
@@ -31,6 +38,9 @@ final class UploadWorker {
     private long backoffMs = IDLE_MS;
     private String status;
     private String lastUpload;
+    private boolean channelCreated;
+    private boolean notifyingProgress;
+    private boolean uploadedInPass;
 
     private final ClipUploader.Gate gate = new ClipUploader.Gate() {
         @Override
@@ -45,8 +55,10 @@ final class UploadWorker {
         }
 
         @Override
-        public void onUploading(File clip) {
+        public void onUploading(File clip, int done, int total) {
+            uploadedInPass = true;
             setStatus("Uploading " + clip.getName());
+            notifyUploading(clip, done, total);
         }
     };
 
@@ -66,13 +78,15 @@ final class UploadWorker {
     /** An upload in flight ends at its next chunk; the server keeps what it has for a resume. */
     void stop() {
         stopped = true;
-        handler.removeCallbacks(passTask);
-        thread.quitSafely();
+        if (handler != null) handler.removeCallbacks(passTask);
+        if (thread != null) thread.quitSafely();
+        cancelProgressNotification();
     }
 
-    private void runPass() {
+    void runPass() {
         if (stopped) return;
         long next = IDLE_MS;
+        uploadedInPass = false;
         DvrSettings s = DvrSettings.load(ctx);
         if (s.uploadMode == DvrSettings.UPLOAD_OFF) {
             setStatus("Off");
@@ -87,20 +101,28 @@ final class UploadWorker {
                 // Each layout uploads only its own clips; the other's stay where they are.
                 ClipUploader.Result r = s.teslaCam ? up.passTeslaCam(all, gate) : up.pass(all, gate);
                 backoffMs = IDLE_MS;
-                if (r.uploaded > 0) {
+                if (r.uploaded > 0 || uploadedInPass) {
                     lastUpload = new SimpleDateFormat("HH:mm", Locale.US).format(new Date());
-                    Log.i(TAG, "Uploaded " + r.uploaded + " clip(s), " + r.pending + " pending");
+                    if (r.uploaded > 0) {
+                        Log.i(TAG, "Uploaded " + r.uploaded + " clip(s), " + r.pending + " pending");
+                    }
+                    if (r.pending == 0) {
+                        notifyDone(r.uploaded);
+                    } else {
+                        cancelProgressNotification();
+                    }
                 }
                 setStatus((r.pending > 0 ? r.pending + " pending" : "Up to date")
                     + (lastUpload != null ? " · last upload " + lastUpload : ""));
             } catch (IOException | RuntimeException e) {
                 Log.w(TAG, "Upload failed: " + e);
+                cancelProgressNotification();
                 setStatus("Failed: " + e.getMessage());
                 next = backoffMs;
                 backoffMs = Math.min(backoffMs * 2, MAX_BACKOFF_MS);
             }
         }
-        if (!stopped) handler.postDelayed(passTask, next);
+        if (!stopped && handler != null) handler.postDelayed(passTask, next);
     }
 
     private boolean networkOk(boolean anyNetwork) {
@@ -115,5 +137,68 @@ final class UploadWorker {
         if (s.equals(status)) return;
         status = s;
         DvrSettings.prefs(ctx).edit().putString(PREF_STATUS, s).apply();
+    }
+
+    private synchronized void notifyUploading(File clip, int done, int total) {
+        if (stopped) return;
+        NotificationManager nm = notificationManager();
+        if (nm == null) return;
+        String title = total > 1
+            ? "Uploading clips (" + (done + 1) + "/" + total + ")"
+            : "Uploading clip";
+        Notification n = new Notification.Builder(ctx, CHANNEL)
+            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setContentTitle(title)
+            .setContentText(clip.getName())
+            .setProgress(total, done, false)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(openAppIntent())
+            .build();
+        notifyingProgress = true;
+        nm.notify(NOTIFICATION_ID, n);
+    }
+
+    private synchronized void notifyDone(int uploaded) {
+        if (stopped) return;
+        NotificationManager nm = notificationManager();
+        if (nm == null) return;
+        String detail = uploaded == 1 ? "1 clip uploaded"
+            : uploaded > 1 ? uploaded + " clips uploaded"
+            : "Up to date";
+        if (lastUpload != null) detail += " · " + lastUpload;
+        Notification n = new Notification.Builder(ctx, CHANNEL)
+            .setSmallIcon(android.R.drawable.stat_sys_upload_done)
+            .setContentTitle("All clips uploaded")
+            .setContentText(detail)
+            .setOngoing(false)
+            .setAutoCancel(true)
+            .setContentIntent(openAppIntent())
+            .build();
+        notifyingProgress = false;
+        nm.notify(NOTIFICATION_ID, n);
+    }
+
+    private synchronized void cancelProgressNotification() {
+        if (!notifyingProgress) return;
+        notifyingProgress = false;
+        NotificationManager nm = ctx.getSystemService(NotificationManager.class);
+        if (nm != null) nm.cancel(NOTIFICATION_ID);
+    }
+
+    private NotificationManager notificationManager() {
+        NotificationManager nm = ctx.getSystemService(NotificationManager.class);
+        if (nm == null) return null;
+        if (!channelCreated) {
+            nm.createNotificationChannel(
+                new NotificationChannel(CHANNEL, "Clip uploads", NotificationManager.IMPORTANCE_LOW));
+            channelCreated = true;
+        }
+        return nm;
+    }
+
+    private PendingIntent openAppIntent() {
+        return PendingIntent.getActivity(ctx, NOTIFICATION_ID,
+            new Intent(ctx, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
     }
 }

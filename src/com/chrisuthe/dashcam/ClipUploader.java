@@ -39,7 +39,7 @@ final class ClipUploader {
         /** True while a recorder still has the clip open. */
         boolean isActive(File clip);
 
-        void onUploading(File clip);
+        void onUploading(File clip, int done, int total);
     }
 
     static final class Result {
@@ -107,7 +107,7 @@ final class ClipUploader {
         for (int i = 0; i < todo.size(); i++) {
             if (gate.cancelled()) return new Result(uploaded, todo.size() - i);
             Clip c = todo.get(i);
-            gate.onUploading(c.file);
+            gate.onUploading(c.file, i, todo.size());
             if (promote(c) || upload("/clips/" + c.kind + "/" + c.file.getName(), c.file, c.length, gate)) {
                 markDone(c.key(), c.length);
                 uploaded++;
@@ -165,6 +165,7 @@ final class ClipUploader {
         }
 
         int uploaded = 0;
+        int attempted = 0;
         File promoted = null;
         for (int i = 0; i < todo.size(); i++) {
             TreeFile t = todo.get(i);
@@ -178,7 +179,13 @@ final class ClipUploader {
                 promoteEvent(t.event, todo);
             }
             if (t.length == 0 || isDone(t)) continue;
-            gate.onUploading(t.file);
+            int remaining = 0;
+            for (int j = i; j < todo.size(); j++) {
+                TreeFile left = todo.get(j);
+                if (left.length > 0 && !isDone(left)) remaining++;
+            }
+            gate.onUploading(t.file, attempted, attempted + remaining);
+            attempted++;
             if (upload("/files/" + t.rel, t.file, t.length, gate)) {
                 markDone(t.rel, t.length);
                 if (t.rel.endsWith(".mp4")) uploaded++;
